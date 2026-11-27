@@ -106,6 +106,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .meter{height:14px;background:var(--gray-soft);border-radius:8px;overflow:hidden}
 .meter>div{height:100%;border-radius:8px;transition:width .4s}
 .meter.thin{height:7px;margin-top:5px}
+.cli-rows{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.cli-rows-h{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600;margin-bottom:2px}
+.cli-row{padding:6px 0;cursor:pointer}
+.cli-row:hover .tipo-h>span:first-child{color:var(--brand-text)}
+.cli-row .tipo-h>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cli-row .tipo-h>span:last-child{white-space:nowrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{white-space:nowrap;border:none;background:#fff;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--muted)}
+.seg button.on{background:var(--ink);color:#fff}
 .tipo-row{padding:8px 0;border-top:1px solid var(--line);cursor:pointer}
 .tipo-row:hover .tipo-h>span:first-child{color:var(--brand-text)}
 .tipo-h{display:flex;justify-content:space-between;align-items:center;font-size:13px;gap:8px}
@@ -340,6 +349,7 @@ select.rsel.empty{color:var(--red);border-color:#f3c2c8;background:var(--red-sof
     <div class="side-foot">
       <button id="teamBtn">Equipa / orçamentistas</button>
       <div id="fileNote" style="display:none;margin-top:10px"><div id="fileName" style="color:#cfcfcf;word-break:break-all"></div><button id="fileBtn">Trocar ficheiro de dados</button> <button id="exportBtn">Exportar cópia</button></div>
+      <div id="demoNote" style="display:none;margin-top:10px;color:var(--brand)">Modo demonstração — dados fictícios.<br><button id="demoExit">Sair da demonstração</button></div>
       <div id="localNote" style="display:none;margin-top:10px">Modo local: os dados ficam só neste navegador.<br><button id="exportBtn2">Exportar</button> <button id="importBtn">Importar</button></div>
     </div>
   </aside>
@@ -424,6 +434,16 @@ const TIPO_HEX={'Spares':'#6d4fc2','Protótipo':'#d69e2e','Produção em série'
 const EUR=new Intl.NumberFormat('pt-PT',{style:'currency',currency:'EUR',maximumFractionDigits:0});
 const EUR2=new Intl.NumberFormat('pt-PT',{style:'currency',currency:'EUR'});
 const money=v=>EUR.format(+v||0);
+/* cor fixa por cliente: segue a ordem em que os clientes foram criados */
+const CLI_PAL=['#2563eb','#e8590c','#2b9348','#6d4fc2','#d62839','#0891b2','#b7791f','#db2777','#4b5563','#65a30d','#7c3aed','#0f766e','#9a3412','#1e40af','#be185d','#15803d'];
+function cliColor(n){const i=DB.clientes.findIndex(c=>c.nome===n);if(i<0){let h=0;for(const ch of String(n||''))h=(h*31+ch.charCodeAt(0))>>>0;return CLI_PAL[h%CLI_PAL.length]}return CLI_PAL[i%CLI_PAL.length]}
+function cliRows(list,fmtRight,max=6){
+  if(!list.length)return '';
+  const top=list.slice(0,max),rest=list.slice(max);
+  const tot=list.reduce((a,x)=>a+x.w,0)||1;
+  const row=(nome,col,right,w,id)=>`<div class="cli-row"${id?` data-act="cliOpen" data-id="${esc(id)}"`:''}><div class="tipo-h"><span><span class="sdot" style="background:${col}"></span>${esc(nome)}</span><span>${right}</span></div><div class="meter thin"><div style="width:${Math.round(100*w/tot)}%;background:${col}"></div></div></div>`;
+  return `<div class="cli-rows"><div class="cli-rows-h">Por cliente</div>${top.map(x=>{const c=DB.clientes.find(k=>k.nome===x.cliente);return row(x.cliente,cliColor(x.cliente),fmtRight(x),x.w,c&&c.id)}).join('')}${rest.length?row(`Outros (${rest.length})`,'#9aa1b0',fmtRight(rest.reduce((a,x)=>{Object.keys(x).forEach(k=>{if(typeof x[k]==='number')a[k]=(a[k]||0)+x[k]});return a},{cliente:'Outros'})),rest.reduce((a,x)=>a+x.w,0)):''}</div>`;
+}
 const pst=p=>p.estado!=='Concluído'?p.estado:convOf(p);
 const CONVS=['Em orçamentação','A aguardar resposta','Convertido','Não convertido'];
 const CONV_C={'Em orçamentação':'c-gray','A aguardar resposta':'c-amber','Convertido':'c-green','Não convertido':'c-red'};
@@ -554,6 +574,7 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 function setSync(){
   const el=document.getElementById('sync');if(!el)return;
   if(MODE==='local'){el.className='sync local';el.textContent='Modo local — só neste navegador';return}
+  if(MODE==='demo'){el.className='sync local';el.textContent='Demonstração — dados fictícios, nada é gravado';return}
   if(MODE==='nofile'){el.className='sync err';el.textContent='Nenhum ficheiro de dados aberto';return}
   if(MODE==='file'){if(SYNC_ERR){el.className='sync err';el.textContent=SYNC_ERR;return}el.className='sync '+(PENDING?'busy':'ok');el.textContent=PENDING?'A gravar…':`Guardado em ${FH?FH.name:''}`;return}
   if(MODE==='loading'){el.className='sync busy';el.textContent='A carregar dados…';return}
@@ -571,6 +592,7 @@ function queueWrite(col,id,data){
 function save(){
   if(MODE==='local'){try{localStorage.setItem(LS,JSON.stringify({db:DB,cfg:CFG}))}catch(e){}return}
   if(MODE==='file'){scheduleFileWrite();return}
+  if(MODE==='demo')return;
   if(!STORE)return;
   COLS.forEach(c=>{const k=KEYF[c],seen=new Set();
     DB[c].forEach(r=>{const id=r[k];seen.add(id);const j=JSON.stringify(r);if(SYNC[c][id]!==j){SYNC[c][id]=j;queueWrite(c,id,r)}});
@@ -626,9 +648,16 @@ async function fileGate(auto){
       ${h?`<button class="btn primary" data-act="fileResume" style="justify-content:center;padding:11px">Continuar com “${esc(h.name)}”</button>`:''}
       <button class="btn${h?'':' primary'}" data-act="fileOpen" style="justify-content:center;padding:11px">Abrir ficheiro de dados existente…</button>
       <button class="btn" data-act="fileNew" style="justify-content:center;padding:11px">Criar novo ficheiro de dados…</button>
+      <button class="btn ghost" data-act="demo" style="justify-content:center;padding:9px">Experimentar com dados de exemplo (não grava nada)</button>
     </div>`:`<p style="margin-top:0">Este navegador não permite gravar diretamente num ficheiro. Abra esta página no <b>Google Chrome</b> ou no <b>Microsoft Edge</b> para guardar os dados no OneDrive.</p>
-    <button class="btn" data-act="fileLocal" style="margin-top:10px">Continuar só neste navegador</button>`}
+    <button class="btn" data-act="fileLocal" style="margin-top:10px">Continuar só neste navegador</button> <button class="btn ghost" data-act="demo" style="margin-top:10px">Ver com dados de exemplo</button>`}
   </div>`);
+}
+function startDemo(){
+  LOCKED=false;closeModal();MODE='demo';FH=null;
+  DB=seedData();CFG={equipa:DEMO_ORC.slice()};ORC=DEMO_ORC.slice();migrate();
+  document.getElementById('fileNote').style.display='none';document.getElementById('demoNote').style.display='block';
+  render();toast('Modo demonstração: pode mexer à vontade, nada é gravado');
 }
 function exportCopy(){const b=new Blob([dataJSON()],{type:'application/json'});dlBlob(b,`inovocorte-copia-${TODAY}.json`)}
 function dlBlob(blob,name){const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
@@ -915,7 +944,7 @@ function renderTable(t){
    ========================================================= */
 let CHARTS=[];
 const destroyCharts=()=>{CHARTS.forEach(c=>{try{c.destroy()}catch(e){}});CHARTS=[]};
-let MONTH=TODAY.slice(0,7),TASKF='';
+let MONTH=TODAY.slice(0,7),TASKF='',VALVIEW='cli';
 function monthStats(m){
   const inM=d=>!!d&&d.slice(0,7)===m;
   const P=DB.projetos,E=DB.encomendas,R=DB.reclamacoes;
@@ -924,6 +953,11 @@ function monthStats(m){
   const eN=E.filter(e=>inM(e.dataEnc));
   const byTipo=TIPOS.concat(['']).map(tp=>{const l=eN.filter(e=>(e.tipo||'')===tp);return{tipo:tp,n:l.length,val:l.reduce((a,e)=>a+(+e.valor||0),0)}});
   const del=E.filter(e=>inM(reachedPronta(e)));
+  const group=(arr,fn)=>{const mp={};arr.forEach(x=>{const k=x.cliente||'—';mp[k]=mp[k]||{cliente:k};fn(mp[k],x)});return Object.values(mp)};
+  const cliVal=group(eN,(g,e)=>{g.val=(g.val||0)+(+e.valor||0);g.n=(g.n||0)+1}).map(g=>({...g,w:g.val||0})).sort((a,b)=>b.val-a.val||b.n-a.n);
+  const cliOtd=group(del,(g,e)=>{g.tot=(g.tot||0)+1;g.ok=(g.ok||0)+(reachedPronta(e)<=e.datas[3]?1:0)}).map(g=>({...g,w:g.tot})).sort((a,b)=>b.tot-a.tot);
+  const decP=P.filter(p=>['Convertido','Não convertido'].includes(convOf(p))&&inM(convDate(p)));
+  const cliConv=group(decP,(g,p)=>{g.dec=(g.dec||0)+1;g.cv=(g.cv||0)+(convOf(p)==='Convertido'?1:0)}).map(g=>({...g,w:g.dec})).sort((a,b)=>b.cv-a.cv||b.dec-a.dec);
   const onTime=del.filter(e=>reachedPronta(e)<=e.datas[3]);
   return{
     pPed:P.filter(p=>inM(p.dataPedido)).length,pConc:pC.length,
@@ -934,6 +968,7 @@ function monthStats(m){
     rAlta:R.filter(r=>inM(r.dataAbertura)&&r.prioridade==='Alta').length,
     reun:DB.atas.filter(a=>inM(a.data)).length,novosPros:DB.clientes.filter(c=>c.tipo==='Prospect'&&inM(c.dataCriacao)).length,
     conv:DB.clientes.filter(c=>inM(c.dataConversao)).length,
+    cliVal,cliOtd,cliConv,
     pConv:P.filter(p=>convOf(p)==='Convertido'&&inM(convDate(p))).length,pNConv:P.filter(p=>convOf(p)==='Não convertido'&&inM(convDate(p))).length
   };
 }
@@ -979,25 +1014,28 @@ function renderDashboard(){
     <div class="card"><div class="card-h"><h2>Encomendado em ${monthLabel(MONTH)}</h2></div><div class="card-b">
       <div class="big">${money(m.eVal)}</div><div class="muted" style="margin-bottom:12px">${m.eNovas} encomenda${m.eNovas===1?'':'s'} · ${cmp(m.eVal,pm.eVal).replace(/(\d+(?:\.\d+)?)<\/span>/,(x,n)=>money(n)+'</span>')}</div>
       ${m.byTipo.filter(x=>x.tipo||x.n).map(x=>`<div class="tipo-row" data-act="tipoGo" data-tipo="${esc(x.tipo)}"><div class="tipo-h"><span><span class="sdot" style="background:${TIPO_HEX[x.tipo]}"></span>${esc(x.tipo||'Sem tipo')}</span><span><b>${money(x.val)}</b> <span class="muted">· ${x.n} enc.</span></span></div><div class="meter thin"><div style="width:${m.eVal?Math.round(100*x.val/m.eVal):0}%;background:${TIPO_HEX[x.tipo]}"></div></div></div>`).join('')}
+      ${cliRows(m.cliVal,x=>`<b>${money(x.val)}</b> <span class="muted">· ${x.n} enc.</span>`)}
     </div></div>
     <div class="card"><div class="card-h"><h2>OTD — entregas a tempo</h2></div><div class="card-b">
       <div class="big" style="color:${m.otd==null?'inherit':m.otd>=90?'var(--green)':m.otd>=75?'var(--amber)':'var(--red)'}">${m.otd==null?'—':m.otd+'%'}</div>
       <div class="meter"><div style="width:${m.otd||0}%;background:${m.otd==null?'#ccc':m.otd>=90?'var(--green)':m.otd>=75?'#d69e2e':'var(--red)'}"></div></div>
       <div class="muted" style="margin-top:10px">${m.eDel?`${m.eOnTime} de ${m.eDel} encomendas prontas a expedir até à data acordada · <span class="${m.eLateDel?'late':''}">${m.eLateDel} em atraso</span>`:'Nenhuma encomenda ficou pronta a expedir neste mês.'}</div>
       <div class="muted" style="font-size:12px;margin-top:6px">Mês anterior: ${pm.otd==null?'—':pm.otd+'%'}</div>
+      ${cliRows(m.cliOtd,x=>`<b class="${x.ok<x.tot?'late':''}">${Math.round(100*x.ok/x.tot)}%</b> <span class="muted">· ${x.ok} de ${x.tot} a tempo</span>`)}
     </div></div>
     <div class="card"><div class="card-h"><h2>Orçamentos convertidos</h2></div><div class="card-b">
       ${(()=>{const dec=m.pConv+m.pNConv,pct=dec?Math.round(100*m.pConv/dec):null;return `<div class="big">${m.pConv} <span style="font-size:15px;font-weight:600" class="muted">${pct==null?'':`· ${pct}%`}</span></div>
       <div class="meter"><div style="width:${pct||0}%;background:var(--green)"></div></div>
       <div class="muted" style="margin-top:10px">${dec?`${m.pConv} convertidos · ${m.pNConv} não convertidos (decididos no mês)`:'Sem orçamentos decididos neste mês.'}</div>
-      <div class="muted" style="font-size:12px;margin-top:6px">A aguardar resposta: ${DB.projetos.filter(p=>pst(p)==='A aguardar resposta').length} · tempo médio de resposta: ${m.tempo==null?'—':m.tempo+' dias'}</div>`})()}
+      <div class="muted" style="font-size:12px;margin-top:6px">A aguardar resposta: ${DB.projetos.filter(p=>pst(p)==='A aguardar resposta').length} · tempo médio de resposta: ${m.tempo==null?'—':m.tempo+' dias'}</div>
+      ${cliRows(m.cliConv,x=>`<b>${x.cv}</b><span class="muted"> de ${x.dec} convertido${x.dec===1?'':'s'}</span>`)}`})()}
     </div></div>
   </div>
 
   <div class="section-title"><h2>Encomendas — últimos 12 meses</h2></div>
   <div class="grid charts">
     <div class="card"><div class="card-h"><h2>Nº de encomendas</h2></div><div class="card-b"><div class="chart-box"><canvas id="chE1"></canvas></div></div></div>
-    <div class="card"><div class="card-h"><h2>Valor encomendado</h2></div><div class="card-b"><div class="chart-box"><canvas id="chE2"></canvas></div></div></div>
+    <div class="card"><div class="card-h"><h2>${VALVIEW==='cli'?`Valor por cliente <span class="muted" style="font-weight:500">· ${MES_C[+MONTH.slice(5)-1]} ${MONTH.slice(2,4)}</span>`:'Valor encomendado'}</h2><span class="grow"></span><div class="seg"><button class="${VALVIEW==='cli'?'on':''}" data-act="valView" data-v="cli">Por cliente</button><button class="${VALVIEW==='evo'?'on':''}" data-act="valView" data-v="evo">12 meses</button></div></div><div class="card-b"><div class="chart-box"><canvas id="chE2"></canvas></div></div></div>
     <div class="card"><div class="card-h"><h2>Entregas: a tempo e em atraso</h2></div><div class="card-b"><div class="chart-box"><canvas id="chE3"></canvas></div></div></div>
   </div>
   <div class="grid two-eq" style="margin-top:16px">
@@ -1034,7 +1072,15 @@ function drawCharts(months){
       scales:{x:{grid:{display:false},ticks:{font,maxRotation:0,autoSkip:true}},y:{beginAtZero:true,ticks:{precision:0,font,callback:v=>isMoney?(v>=1000?(v/1000)+' k€':v+' €'):v},grid:{color:'#eef0f4'}}},
       onClick:(e,els)=>{if(els.length){MONTH=months[els[0].index];render()}}}}))};
   bar('chE1',st.map(s=>s.eNovas),'#2b2b2b','Encomendas');
-  bar('chE2',st.map(s=>s.eVal),'#e0a800','Valor',true);
+  if(VALVIEW==='evo')bar('chE2',st.map(s=>s.eVal),'#e0a800','Valor',true);
+  else{const cv=st[hi].cliVal.filter(x=>x.val>0),top=cv.slice(0,8),rest=cv.slice(8),restV=rest.reduce((a,x)=>a+x.val,0);
+    const labels=top.map(x=>x.cliente).concat(restV?[`Outros (${rest.length})`]:[]),data=top.map(x=>x.val).concat(restV?[restV]:[]),cols=top.map(x=>cliColor(x.cliente)).concat(restV?['#9aa1b0']:[]);
+    const box=document.getElementById('chE2');
+    if(!data.length){box.parentNode.innerHTML='<div class="empty">Sem valores encomendados neste mês.</div>'}
+    else{const tot=data.reduce((a,b)=>a+b,0);CHARTS.push(new Chart(box,{type:'doughnut',data:{labels,datasets:[{data,backgroundColor:cols,borderColor:'#fff',borderWidth:2,hoverOffset:6}]},
+      options:{responsive:true,maintainAspectRatio:false,cutout:'58%',plugins:{legend:{position:'right',labels:{boxWidth:10,boxHeight:10,font:{family:'Inter',size:11},
+        generateLabels:ch=>ch.data.labels.map((l,i)=>({text:`${l.length>22?l.slice(0,21)+'…':l}  ${Math.round(100*data[i]/tot)}%`,fillStyle:cols[i],strokeStyle:cols[i],index:i}))}},
+        tooltip:{callbacks:{label:it=>`${it.label}: ${money(it.raw)} (${Math.round(100*it.raw/tot)}%)`}}}}}))}}
   CHARTS.push(new Chart(document.getElementById('chE3'),{type:'bar',
     data:{labels:lab,datasets:[
       {label:'A tempo',data:st.map(s=>s.eOnTime),backgroundColor:st.map((_,i)=>shade('#2b9348',i)),borderRadius:3,maxBarThickness:22,stack:'e'},
@@ -1056,7 +1102,9 @@ function monthText(){
   const m=monthStats(MONTH);const dec=m.pConv+m.pNConv;
   return [`INOVOCORTE — Resumo de ${monthLabel(MONTH)}`,'',
   'ENCOMENDAS',`• Encomendado: ${EUR2.format(m.eVal)} (${m.eNovas} encomendas)`,...m.byTipo.filter(x=>x.tipo||x.n).map(x=>`   – ${x.tipo||'Sem tipo'}: ${EUR2.format(x.val)} (${x.n})`),
-  `• OTD (prontas a expedir até à data acordada): ${m.otd==null?'—':m.otd+'%'} — ${m.eOnTime} a tempo, ${m.eLateDel} em atraso`,'',
+  ...(m.cliVal.length?['  Por cliente:',...m.cliVal.map(x=>`   – ${x.cliente}: ${EUR2.format(x.val)} (${x.n})`)]:[]),
+  `• OTD (prontas a expedir até à data acordada): ${m.otd==null?'—':m.otd+'%'} — ${m.eOnTime} a tempo, ${m.eLateDel} em atraso`,
+  ...m.cliOtd.map(x=>`   – ${x.cliente}: ${Math.round(100*x.ok/x.tot)}% (${x.ok} de ${x.tot})`),'',
   'ORÇAMENTOS',`• Pedidos: ${m.pPed}`,`• Convertidos em encomenda: ${m.pConv}`,`• Não convertidos: ${m.pNConv}`,`• Taxa de conversão: ${dec?Math.round(100*m.pConv/dec)+'%':'—'}`,`• Tempo médio de resposta: ${m.tempo==null?'—':m.tempo+' dias'}`,'',
   'RECLAMAÇÕES',`• Recebidas: ${m.rRec} (${m.rAlta} de prioridade alta)`,`• Resolvidas: ${m.rRes}`,'',
   'COMERCIAL',`• Reuniões com clientes/prospects: ${m.reun}`,`• Novos prospects: ${m.novosPros}`,`• Prospects convertidos em clientes: ${m.conv}`
@@ -1592,6 +1640,7 @@ document.addEventListener('click',e=>{
     const map={pAb:['projetos','proj',{estado:'__abertos'}],eCur:['encomendas','enc',{estado:'__abertos'}],eLate:['encomendas','enc',{prazo:'late'}],rAb:['reclamacoes','recl',{estado:'__abertos'}]}[a.dataset.k];
     F[map[1]]=Object.assign(blankF(),map[2]);saveF();location.hash=map[0];return;
   }
+  if(act==='valView'){VALVIEW=a.dataset.v;render();return}
   if(act==='tipoGo'){F.enc=Object.assign(blankF(),{tipo:a.dataset.tipo||'__none',de:MONTH+'-01',ate:MONTH+'-31',done:true});saveF();location.hash='encomendas';return}
   if(act==='encState'){F.enc=Object.assign(blankF(),{estado:a.dataset.s});saveF();location.hash='encomendas';return}
   if(act==='openAlert'||act==='openRec'){const t=a.dataset.t;if(t==='enc'||t==='proj')openDetail(t,a.dataset.ref);else openForm(t,a.dataset.ref);return}
@@ -1608,6 +1657,7 @@ document.addEventListener('click',e=>{
   if(act==='fileResume'){resumeFile();return}
   if(act==='fileOpen'){pickFile(false);return}
   if(act==='fileNew'){pickFile(true);return}
+  if(act==='demo'){startDemo();return}
   if(act==='fileLocal'){LOCKED=false;closeModal();startLocal();return}
   if(act==='addCont'){CONTS.push({nome:'',cargo:'',telefone:'',email:''});renderConts();const ins=document.querySelectorAll('#contsBox [data-cf=nome]');ins[ins.length-1].focus();return}
   if(act==='delCont'){CONTS.splice(+a.dataset.i,1);renderConts();return}
@@ -1638,6 +1688,7 @@ document.addEventListener('click',e=>{
 document.getElementById('newBtn').onclick=()=>openForm(page==='dashboard'?'proj':(CLI_SEL?'ata':curT()));
 document.getElementById('nav').addEventListener('click',e=>{const a=e.target.closest('[data-nav]');if(a&&a.dataset.nav===page){e.preventDefault();CLI_SEL=null;closeModal();render()}});
 document.getElementById('teamBtn').onclick=()=>openTeam();
+document.getElementById('demoExit').onclick=()=>{document.getElementById('demoNote').style.display='none';DB=emptyDB();CFG={equipa:[]};ORC=[];if(window.__DEMO_FILE){window.__DEMO_FILE=false}fileGate(true)};
 document.getElementById('fileBtn').onclick=()=>{LOCKED=false;fileGate()};
 document.getElementById('exportBtn').onclick=exportCopy;document.getElementById('exportBtn2').onclick=exportCopy;document.getElementById('importBtn').onclick=importFile;
 document.getElementById('sync').onclick=()=>{if(MODE==='file'&&SYNC_ERR)writeFileNow();else if(MODE==='nofile')fileGate()};
@@ -1648,7 +1699,7 @@ go(location.hash.slice(1)||'dashboard');
 (async()=>{
   let db=null;
   try{if(window.claude&&typeof window.claude.use==='function')db=await window.claude.use('db')}catch(e){db=null}
-  if(db)startDb(db);else fileGate(true);
+  if(db)startDb(db);else if(window.__DEMO_FILE||location.hash==='#demo')startDemo();else fileGate(true);
   try{if(!window.claude&&location.protocol==='https:'&&'serviceWorker' in navigator&&window.top===window)navigator.serviceWorker.register('sw.js')}catch(e){}
 })();
 </script>
