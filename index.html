@@ -130,7 +130,11 @@ th.nosort{cursor:default}
 th .arr{opacity:.5;font-size:10px;margin-left:3px}
 tbody tr{cursor:pointer}
 tbody tr:hover td{background:#fafbfd}
-td.wrap{white-space:normal;min-width:130px;max-width:200px}
+td.wrap{white-space:normal;min-width:130px;max-width:220px;overflow-wrap:anywhere}
+#tbl td{max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ref.cut{display:inline-block;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+td.wrap .note{max-width:200px}
 #tbl td{font-size:13.5px}
 .ref{font-weight:600;color:var(--navy)}
 .muted{color:var(--muted)}
@@ -393,16 +397,16 @@ const relDays=s=>{const n=diffDays(TODAY,s);if(n===0)return 'hoje';if(n<0)return
    ========================================================= */
 const ST={
   proj:['Aberto','Orçamentista definido','Concluído'],
-  enc:['Em desenho','Enc. a fornecedor','Em produção','Pronta a expedir','Expedida'],
+  enc:['Em Aberto','Fechada'],
   recl:['Nova','Em análise','A aguardar informação','Ação em curso','Resolvida','Encerrada']
 };
-const DONE={proj:['Concluído'],enc:['Expedida'],recl:['Resolvida','Encerrada']};
+const DONE={proj:['Concluído'],enc:['Fechada'],recl:['Resolvida','Encerrada']};
 /* estados "fechados", escondidos nas listas até marcar "Mostrar concluídos" */
-const CLOSED={proj:['Convertido','Não convertido'],enc:['Expedida'],recl:['Resolvida','Encerrada'],pros:['Perdido']};
+const CLOSED={proj:['Convertido','Não convertido'],enc:['Fechada'],recl:['Resolvida','Encerrada'],pros:['Perdido']};
 const PSTATES=['Aberto','Orçamentista definido','A aguardar resposta','Convertido','Não convertido'];
 const COLORS={
   'Aberto':'c-blue','Orçamentista definido':'c-violet','Concluído':'c-green',
-  'Em desenho':'c-blue','Enc. a fornecedor':'c-violet','Em produção':'c-brand','Pronta a expedir':'c-amber','Expedida':'c-green',
+  'Em desenho':'c-blue','Enc. a fornecedor':'c-violet','Em produção':'c-brand','Pronta a expedir':'c-amber','Expedida':'c-green','Em Aberto':'c-blue','Fechada':'c-green',
   'A aguardar resposta':'c-amber','Convertido':'c-green','Não convertido':'c-red',
   'Nova':'c-blue','Em análise':'c-violet','A aguardar informação':'c-amber','Ação em curso':'c-brand','Resolvida':'c-green','Encerrada':'c-dark'
 };
@@ -420,7 +424,10 @@ const PFASES=[
   {n:'Orçamentista definido',d:'Orçamentista atribuído ao pedido',p:'Definir orçamentista'},
   {n:'Concluído',d:'Orçamento enviado ao cliente',p:'Envio do orçamento'}
 ];
-const FZ={proj:PFASES,enc:FASES};
+const FZ={proj:PFASES};
+/* Estado do portal Synere: 1 = Em Aberto, 2 = Fechada (texto também é aceite) */
+function synEstado(v){const t=normH(v);if(t==='2'||/fechad|closed|conclu|expedid|faturad|entregue|shipped|delivered/.test(t))return 'Fechada';if(t===''||t==='1'||/abert|open/.test(t))return 'Em Aberto';return String(v).trim()}
+const expDate=e=>e.estado==='Fechada'?(e.dataExp||reached(e,['Fechada'])||null):null;
 const proxNome=(t,i)=>t==='proj'?PFASES[i].p:(i===3?'Pronta a expedir (acordada)':i===4?'Expedição':FASES[i].n);
 const PROSP_FASES=['Novo contacto','Em negociação','Orçamento enviado','Perdido'];
 const PF_C={'Novo contacto':'c-blue','Em negociação':'c-brand','Orçamento enviado':'c-violet','Perdido':'c-dark'};
@@ -455,6 +462,12 @@ const tipoTag=r=>r.tipo?`<span class="pill ${TIPO_C[r.tipo]||'c-gray'}" style="f
 function contactsOf(c){if(Array.isArray(c.contactos)&&c.contactos.length)return c.contactos;return c.contacto||c.telefone||c.email?[{nome:c.contacto||'',cargo:'',telefone:c.telefone||'',email:c.email||''}]:[]}
 const RENAME_ENC={'Pronta para expedição':'Pronta a expedir','Concluída':'Expedida'};
 function migrate(){
+  DB.encomendas=DB.encomendas.filter(e=>!/^NumeroEncomenda/i.test(e.ref||'')&&!/^\{/.test(e.refSynere||''));
+  DB.encomendas.forEach(e=>{
+    if(e.dataSol===undefined){const d=e.datas||[];e.dataSol=d[3]||'';const closed=['Expedida','Concluída','Fechada'].includes(e.estado);e.dataExp=closed?(d[4]&&d[4]<=TODAY?d[4]:(reached(e,['Expedida','Concluída'])||'')):'';delete e.datas;
+      if(!ST.enc.includes(e.estado)){e.estado=closed?'Fechada':'Em Aberto'}(e.hist||[]).forEach(h=>{if(!ST.enc.includes(h.e))h.e=['Expedida','Concluída'].includes(h.e)?'Fechada':'Em Aberto'})}
+    if(e.dataExp==null)e.dataExp='';
+  });
   DB.encomendas.forEach(e=>{if(RENAME_ENC[e.estado])e.estado=RENAME_ENC[e.estado];(e.hist||[]).forEach(h=>{if(RENAME_ENC[h.e])h.e=RENAME_ENC[h.e]});if(e.valor==null)e.valor='';if(e.tipo==='Produção contínua')e.tipo='Produção em série'});
   DB.projetos.forEach(p=>{if(p.tipo==='Produção contínua')p.tipo='Produção em série'});
   DB.atas.forEach(a=>{if(!Array.isArray(a.ocultar))a.ocultar=[];['objetivo','situacao','assuntos','decisoes'].forEach(k=>{if(a[k]&&!/<\/?(b|i|u|br|p|div|ul|ol|li)\b/i.test(a[k]))a[k]=txt2html(a[k])})});
@@ -507,13 +520,10 @@ function seedData(){
   let encomendas=[];
   for(let i=0;i<52;i++){
     const p=pick(concl);const age=r()<.35?ri(1,40):ri(1,320);const de=addDays(TODAY,-age);
-    const datas=[];let acc=de;[1,ri(4,7),ri(4,9),ri(7,13),ri(2,5)].forEach(o=>{acc=addDays(acc,o);datas.push(acc)});
-    let idx=Math.max(0,datas.filter(x=>x<=TODAY).length-1);
-    if(idx===4){if(age<45&&r()<.25)idx=3}else if(idx>0&&r()<.3)idx--;
-    if(r()<.22)datas[3]=addDays(datas[3],-ri(2,6));
-    const hist=[];let d=de;
-    for(let k=0;k<=idx;k++){d=k===0?datas[0]:minD(addDays(datas[k],ri(-1,3)),TODAY);if(hist.length&&d<hist[hist.length-1].d)d=hist[hist.length-1].d;hist.push({e:ST.enc[k],d})}
-    encomendas.push({valor:Math.round((p.tipo==='Spares'?ri(300,4000):p.tipo==='Protótipo'?ri(1500,9000):ri(6000,48000))/10)*10,tipo:p.tipo,descricao:p.nome,cliente:p.cliente,projeto:p.ref,responsavel:p.orcamentista||pick(DEMO_ORC),dataEnc:de,datas,estado:ST.enc[idx],notas:'',hist});
+    const sol=addDays(de,ri(14,40));const fechada=sol<TODAY?r()<.88:r()<.05;
+    const exp=fechada?minD(addDays(sol,r()<.25?ri(1,8):-ri(0,6)),TODAY):'';
+    const hist=[{e:'Em Aberto',d:de}];if(fechada)hist.push({e:'Fechada',d:exp});
+    encomendas.push({valor:Math.round((p.tipo==='Spares'?ri(300,4000):p.tipo==='Protótipo'?ri(1500,9000):ri(6000,48000))/10)*10,tipo:p.tipo,descricao:p.nome,cliente:p.cliente,projeto:p.ref,responsavel:p.orcamentista||pick(DEMO_ORC),dataEnc:de,dataSol:sol,dataExp:exp,estado:fechada?'Fechada':'Em Aberto',notas:'',hist});
   }
   encomendas.sort((a,b)=>a.dataEnc<b.dataEnc?-1:1);
   projetos.forEach(p=>{if(p.estado==='Concluído'&&!encomendas.some(e=>e.projeto===p.ref)&&diffDays(p.prazo,TODAY)>20&&r()<.7)p.naoConv={motivo:pick(MOTIVOS),nota:'',data:minD(addDays(p.prazo,ri(5,25)),TODAY)}});
@@ -690,13 +700,14 @@ function reached(r,sts){let d=null,inside=false;for(const h of r.hist||[]){const
 /* data relevante (prazo) de cada registo enquanto não está concluído */
 function dueDate(t,r){
   if(isDone(t,r))return null;
-  if(t==='enc'||t==='proj'){const i=ST[t].indexOf(r.estado);return r.datas[Math.min(i+1,r.datas.length-1)]}
+  if(t==='enc')return r.dataSol||null;
+  if(t==='proj'){const i=ST[t].indexOf(r.estado);return r.datas[Math.min(i+1,r.datas.length-1)]}
   return r.prazo;
 }
 const isLate=(t,r)=>{const d=dueDate(t,r);return !!d&&d<TODAY};
 const isToday=(t,r)=>{const d=dueDate(t,r);return d===TODAY};
-const reachedPronta=e=>reached(e,['Pronta a expedir','Expedida']);
-const encEntregaAtrasada=e=>ST.enc.indexOf(e.estado)<3&&e.datas[3]<TODAY;
+const reachedPronta=e=>expDate(e);
+const encEntregaAtrasada=e=>e.estado!=='Fechada'&&!!e.dataSol&&e.dataSol<TODAY;
 const isClosed=(t,r)=>t==='proj'?CLOSED.proj.includes(pst(r)):t==='pros'?r.fase==='Perdido':(CLOSED[t]||[]).includes(r.estado);
 
 function setEstado(t,ref,estado){
@@ -728,7 +739,7 @@ const ICONS={
 const PAGES={
   dashboard:{title:'Dashboard',sub:'Indicadores atuais e análise mensal'},
   projetos:{title:'Projetos / Orçamentos',sub:'Pedidos de orçamento e respetivo orçamentista',t:'proj'},
-  encomendas:{title:'Encomendas',sub:'Acompanhamento das cinco fases de cada encomenda',t:'enc'},
+  encomendas:{title:'Encomendas',sub:'Encomendas de cliente — estado e datas do portal Synere',t:'enc'},
   reclamacoes:{title:'Reclamações / Qualidade',sub:'Não conformidades e reclamações de clientes',t:'recl'},
   clientes:{title:'Clientes',sub:'Clientes com encomendas — ficha, atividade e atas de reunião',t:'cli'},
   prospects:{title:'Prospects',sub:'Potenciais clientes — contactos, orçamentos e reuniões',t:'pros'}
@@ -742,7 +753,7 @@ const dateCell=(t,r,d)=>{
   return fmt(d);
 };
 const RKEY={proj:'orcamentista',enc:'responsavel',recl:'responsavel'};
-const respSel=(t,r)=>{const v=r[RKEY[t]]||'';return `<select class="rsel${v?'':' empty'}" data-act="resp" data-t="${t}" data-ref="${esc(r.ref)}" title="Alterar ${t==='proj'?'orçamentista':'responsável'}">${t==='proj'||!v?`<option value="">${t==='proj'?'Por definir':'—'}</option>`:''}${teamWith(v).map(o=>`<option${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`};
+const respSel=(t,r)=>{const v=r[RKEY[t]]||'';return `<select class="rsel${v||t!=='proj'?'':' empty'}" data-act="resp" data-t="${t}" data-ref="${esc(r.ref)}" title="Alterar ${t==='proj'?'orçamentista':'responsável'}">${t==='proj'||!v?`<option value="">${t==='proj'?'Por definir':'—'}</option>`:''}${teamWith(v).map(o=>`<option${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`};
 const noteH=r=>r.notas&&r.notas.trim()?`<div><span class="note" title="${esc(r.notas)}">✎ ${esc(r.notas.trim().replace(/\s+/g,' '))}</span></div>`:'';
 const TBL={
   proj:{
@@ -763,14 +774,15 @@ const TBL={
     resp:'responsavel',respLabel:'Responsável',date:'dataEnc',dateLabel:'encomenda',
     search:r=>[r.ref,r.descricao,r.cliente,r.projeto,r.responsavel,r.notas,r.tipo,r.valor].join(' '),
     cols:[
-      {k:'ref',l:'Ref.',v:r=>r.ref,h:r=>`<span class="ref">${esc(r.ref)}</span>`},
-      {k:'descricao',l:'Descrição',v:r=>r.descricao,h:r=>esc(r.descricao)+(r.projeto?`<div class="muted" style="font-size:12px">${esc(r.projeto)}</div>`:'')+(r.tipo?`<div>${tipoTag(r)}</div>`:'')+noteH(r),cls:'wrap'},
+      {k:'ref',l:'Nº encomenda',v:r=>r.ref,h:r=>`<span class="ref cut" title="${esc(r.refSynere||r.ref)}">${esc(r.refSynere||r.ref)}</span>`},
+      {k:'descricao',l:'Ref. cliente / descrição',v:r=>r.descricao,h:r=>`<span class="clamp" title="${esc(r.descricao)}">${esc(r.descricao)}</span>`+(r.projeto?`<div class="muted" style="font-size:12px">${esc(r.projeto)}</div>`:'')+(r.tipo?`<div>${tipoTag(r)}</div>`:'')+noteH(r),cls:'wrap'},
       {k:'cliente',l:'Cliente',v:r=>r.cliente,h:r=>esc(r.cliente)},
       {k:'responsavel',l:'Responsável',v:r=>r.responsavel,h:r=>respSel('enc',r)},
       {k:'dataEnc',l:'Data enc.',v:r=>r.dataEnc,h:r=>fmt(r.dataEnc)},
-      {k:'prox',l:'Próxima fase / acordada',v:r=>dueDate('enc',r)||'9999',h:r=>{const d=dueDate('enc',r);if(!d)return '<span class="muted">—</span>';const i=Math.min(ST.enc.indexOf(r.estado)+1,4);return `<div style="font-size:12px" class="muted">${esc(proxNome('enc',i))}</div>${dateCell('enc',r,d)}${i<3?`<div style="font-size:12px" class="${encEntregaAtrasada(r)?'late':'muted'}">Acordada ${fmt(r.datas[3])}</div>`:''}`}},
+      {k:'dataSol',l:'Data solicitada',v:r=>r.dataSol||'9999',h:r=>r.dataSol?dateCell('enc',r,r.dataSol):'<span class="muted">—</span>'},
+      {k:'dataExp',l:'Expedição',v:r=>r.dataExp||'',h:r=>r.dataExp?(r.estado==='Fechada'&&r.dataSol&&r.dataExp>r.dataSol?`<span class="late">${fmt(r.dataExp)}</span>`:fmt(r.dataExp)):'<span class="muted">—</span>'},
       {k:'valor',l:'Valor',num:1,v:r=>+r.valor||0,h:r=>r.valor!==''&&r.valor!=null?`<b>${money(r.valor)}</b>`:'<span class="muted">—</span>'},
-      {k:'estado',l:'Estado',v:r=>ST.enc.indexOf(r.estado),h:r=>stateSel('enc',r)},
+      {k:'estado',l:'Estado',v:r=>ST.enc.indexOf(r.estado),h:r=>r.refSynere?`<span class="pill ${COLORS[r.estado]||'c-gray'}" title="Estado do portal Synere">${esc(r.estado)}</span>`:stateSel('enc',r)},
       {k:'_del',l:'',nosort:1,h:r=>`<button class="btn ghost small del" data-act="askDel" data-t="enc" data-ref="${esc(r.ref)}" title="Apagar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg></button>`},
     ]
   },
@@ -907,7 +919,7 @@ function renderList(t){
   }
   fx+=`<div class="f"><label>&nbsp;</label><button class="btn ghost" data-act="clear">Limpar filtros</button></div>`;
   document.getElementById('content').innerHTML=`<div class="card"><div class="filters" id="filters">${fx}</div>${t!=='cli'?'<div class="sbtns" id="sbtns"></div>':''}<div class="f-meta" id="fmeta"></div><div class="tbl-wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div></div>
-  <div class="demo-note">Clique numa linha para abrir ${t==='enc'?'as datas das cinco fases':t==='proj'?'as datas previstas de cada fase do orçamento':(t==='cli'||t==='pros')?'a página com o histórico e as atas de reunião':'a ficha'}. ${t==='pros'?'A fase pode ser alterada diretamente na tabela; “→ Cliente” converte o prospect.':t==='cli'?'':'O estado pode ser alterado diretamente na coluna “Estado”.'}</div>`;
+  <div class="demo-note">Clique numa linha para abrir ${t==='enc'?'a ficha da encomenda':t==='proj'?'as datas previstas de cada fase do orçamento':(t==='cli'||t==='pros')?'a página com o histórico e as atas de reunião':'a ficha'}. ${t==='pros'?'A fase pode ser alterada diretamente na tabela; “→ Cliente” converte o prospect.':t==='cli'?'':'O estado pode ser alterado diretamente na coluna “Estado”.'}</div>`;
   const ps=document.querySelector('[data-f="prazo"]');if(ps)ps.value=f.prazo;
   const es=document.querySelector('[data-f="estado"]');if(es)es.value=f.estado;
   const cs=document.querySelector('[data-f="cliente"]');if(cs)cs.value=f.cliente;
@@ -959,10 +971,10 @@ function monthStats(m){
   const del=E.filter(e=>inM(reachedPronta(e)));
   const group=(arr,fn)=>{const mp={};arr.forEach(x=>{const k=x.cliente||'—';mp[k]=mp[k]||{cliente:k};fn(mp[k],x)});return Object.values(mp)};
   const cliVal=group(eN,(g,e)=>{g.val=(g.val||0)+(+e.valor||0);g.n=(g.n||0)+1}).map(g=>({...g,w:g.val||0})).sort((a,b)=>b.val-a.val||b.n-a.n);
-  const cliOtd=group(del,(g,e)=>{g.tot=(g.tot||0)+1;g.ok=(g.ok||0)+(reachedPronta(e)<=e.datas[3]?1:0)}).map(g=>({...g,w:g.tot})).sort((a,b)=>b.tot-a.tot);
+  const cliOtd=group(del,(g,e)=>{g.tot=(g.tot||0)+1;g.ok=(g.ok||0)+((!e.dataSol||reachedPronta(e)<=e.dataSol)?1:0)}).map(g=>({...g,w:g.tot})).sort((a,b)=>b.tot-a.tot);
   const decP=P.filter(p=>['Convertido','Não convertido'].includes(convOf(p))&&inM(convDate(p)));
   const cliConv=group(decP,(g,p)=>{g.dec=(g.dec||0)+1;g.cv=(g.cv||0)+(convOf(p)==='Convertido'?1:0)}).map(g=>({...g,w:g.dec})).sort((a,b)=>b.cv-a.cv||b.dec-a.dec);
-  const onTime=del.filter(e=>reachedPronta(e)<=e.datas[3]);
+  const onTime=del.filter(e=>(!e.dataSol||reachedPronta(e)<=e.dataSol));
   return{
     pPed:P.filter(p=>inM(p.dataPedido)).length,pConc:pC.length,
     tempo:tempos.length?Math.round(tempos.reduce((a,b)=>a+b,0)/tempos.length*10)/10:null,
@@ -992,10 +1004,10 @@ function renderDashboard(){
   const alerts=[];
   const push=(t,r,title,sub)=>{const d=dueDate(t,r);if(d&&d<=TODAY)alerts.push({t,r,d,title,sub})};
   P.forEach(p=>push('proj',p,`${p.ref} · ${proxNome('proj',Math.min(ST.proj.indexOf(p.estado)+1,2))}`,`${p.cliente} — ${p.nome}${p.orcamentista?'':' · sem orçamentista'}`));
-  E.forEach(e=>{const i=Math.min(ST.enc.indexOf(e.estado)+1,4);push('enc',e,`${e.ref} · ${proxNome('enc',i)}`,`${e.cliente} — ${e.descricao}`)});
+  E.forEach(e=>push('enc',e,`${e.refSynere||e.ref} · Data solicitada`,`${e.cliente} — ${e.descricao}`));
   R.forEach(r=>push('recl',r,`${r.ref} · Reclamação ${r.prioridade}`,`${r.cliente} — ${r.assunto}`));
   alerts.sort((a,b)=>a.d<b.d?-1:1);
-  const stCounts=ST.enc.slice(0,4).map(s=>({s,n:E.filter(e=>e.estado===s).length}));
+  const stCounts=Object.values(eCur.reduce((a,e)=>{const k=e.cliente||'—';a[k]=a[k]||{s:k,n:0,late:0};a[k].n++;if(isLate('enc',e))a[k].late++;return a},{})).sort((a,b)=>b.n-a.n).slice(0,8);
   const maxN=Math.max(1,...stCounts.map(x=>x.n));
   document.getElementById('topActions').innerHTML=`<button class="btn" data-act="copyMonth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copiar resumo do mês</button>`;
   const tasks=[];DB.atas.forEach(a=>a.acoes.forEach((x,i)=>{if(!x.ok)tasks.push({...x,ata:a.id,i,cliente:a.cliente})}));
@@ -1008,7 +1020,7 @@ function renderDashboard(){
   document.getElementById('content').innerHTML=`${welcome}
   <div class="grid kpis">
     <div class="card kpi" data-act="kpi" data-k="pAb" style="--accent:var(--blue)"><div class="lbl">Orçamentos em aberto</div><div class="val">${pAb.length}</div><div class="hint">${pSem} sem orçamentista${pLate?` · <b>${pLate} fora de prazo</b>`:''}</div></div>
-    <div class="card kpi" data-act="kpi" data-k="eCur" style="--accent:var(--brand)"><div class="lbl">Encomendas em curso</div><div class="val">${eCur.length}</div><div class="hint">${stCounts.map(x=>x.n).join(' · ')} por fase</div></div>
+    <div class="card kpi" data-act="kpi" data-k="eCur" style="--accent:var(--brand)"><div class="lbl">Encomendas em curso</div><div class="val">${eCur.length}</div><div class="hint">${eLate.length} com data solicitada ultrapassada</div></div>
     <div class="card kpi" data-act="kpi" data-k="eLate" style="--accent:var(--red)"><div class="lbl">Encomendas atrasadas</div><div class="val" style="color:${eLate.length?'var(--red)':'inherit'}">${eLate.length}</div><div class="hint">${eHoje?`<b>${eHoje} com fase prevista para hoje</b>`:'nenhuma fase prevista para hoje'}</div></div>
     <div class="card kpi" data-act="kpi" data-k="rAb" style="--accent:var(--amber)"><div class="lbl">Reclamações abertas</div><div class="val">${rAb.length}</div><div class="hint">${rAlta} prioridade alta${rLate?` · <b>${rLate} fora de prazo</b>`:''}</div></div>
   </div>
@@ -1023,7 +1035,7 @@ function renderDashboard(){
     <div class="card"><div class="card-h"><h2>OTD — entregas a tempo</h2></div><div class="card-b">
       <div class="big" style="color:${m.otd==null?'inherit':m.otd>=90?'var(--green)':m.otd>=75?'var(--amber)':'var(--red)'}">${m.otd==null?'—':m.otd+'%'}</div>
       <div class="meter"><div style="width:${m.otd||0}%;background:${m.otd==null?'#ccc':m.otd>=90?'var(--green)':m.otd>=75?'#d69e2e':'var(--red)'}"></div></div>
-      <div class="muted" style="margin-top:10px">${m.eDel?`${m.eOnTime} de ${m.eDel} encomendas prontas a expedir até à data acordada · <span class="${m.eLateDel?'late':''}">${m.eLateDel} em atraso</span>`:'Nenhuma encomenda ficou pronta a expedir neste mês.'}</div>
+      <div class="muted" style="margin-top:10px">${m.eDel?`${m.eOnTime} de ${m.eDel} encomendas fechadas expedidas até à data solicitada · <span class="${m.eLateDel?'late':''}">${m.eLateDel} em atraso</span>`:'Nenhuma encomenda foi fechada neste mês.'}</div>
       <div class="muted" style="font-size:12px;margin-top:6px">Mês anterior: ${pm.otd==null?'—':pm.otd+'%'}</div>
       ${cliRows(m.cliOtd,x=>`<b class="${x.ok<x.tot?'late':''}">${Math.round(100*x.ok/x.tot)}%</b> <span class="muted">· ${x.ok} de ${x.tot} a tempo</span>`)}
     </div></div>
@@ -1055,8 +1067,8 @@ function renderDashboard(){
       <div class="card"><div class="card-h"><h2>Tarefas pendentes</h2><span class="grow"></span>${respT.length>1?`<select class="btn small" id="taskSel"><option value="">Todos</option>${respT.map(x=>`<option${x===TASKF?' selected':''}>${esc(x)}</option>`).join('')}</select>`:''}<span class="pill ${tShow.some(x=>x.prazo&&x.prazo<TODAY)?'c-red':'c-gray'}">${tShow.length}</span></div>
         <div class="tasks-list">${tShow.length?tShow.map(x=>{const c=DB.clientes.find(k=>k.nome===x.cliente);const late=x.prazo&&x.prazo<TODAY;return `<div class="task"><input type="checkbox" data-act="acaoOk" data-ata="${esc(x.ata)}" data-i="${x.i}" title="Marcar como feita"><div class="grow"><div>${esc(x.d)}</div><div class="meta">${esc(x.resp)} · ${c?`<a href="#" data-act="cliOpen" data-id="${esc(c.id)}">${esc(x.cliente)}</a>`:esc(x.cliente)} · <a href="#" data-act="openAta" data-id="${esc(x.ata)}">${esc(x.ata)}</a></div></div><div class="${late?'late':x.prazo===TODAY?'late':'muted'}" style="font-size:12px;text-align:right;white-space:nowrap">${fmt(x.prazo)}${late?'<div>em atraso</div>':x.prazo===TODAY?'<div>hoje</div>':''}</div></div>`}).join(''):'<div class="li-empty">Sem tarefas pendentes. As tarefas vêm das ações registadas nas atas de reunião.</div>'}</div>
       </div>
-      <div class="card"><div class="card-h"><h2>Encomendas em curso por fase</h2></div><div class="card-b">
-        ${stCounts.map(x=>`<div class="sbar" data-act="encState" data-s="${esc(x.s)}"><div class="sbar-lbl">${esc(x.s)}</div><div class="sbar-track"><div class="sbar-fill" style="width:${x.n/maxN*100}%;background:${BAR[COLORS[x.s]]}"></div></div><div class="sbar-n">${x.n}</div></div>`).join('')}
+      <div class="card"><div class="card-h"><h2>Encomendas em aberto por cliente</h2></div><div class="card-b">
+        ${stCounts.length?stCounts.map(x=>`<div class="sbar" data-act="encCli" data-cli="${esc(x.s)}"><div class="sbar-lbl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.s)}</div><div class="sbar-track"><div class="sbar-fill" style="width:${x.n/maxN*100}%;background:${cliColor(x.s)}"></div></div><div class="sbar-n">${x.n}</div>${x.late?`<span class="late-tag" title="com data solicitada ultrapassada">${x.late}</span>`:''}</div>`).join(''):'<div class="muted">Sem encomendas em aberto.</div>'}
       </div></div>
     </div>
   </div>
@@ -1107,7 +1119,7 @@ function monthText(){
   return [`INOVOCORTE — Resumo de ${monthLabel(MONTH)}`,'',
   'ENCOMENDAS',`• Encomendado: ${EUR2.format(m.eVal)} (${m.eNovas} encomendas)`,...m.byTipo.filter(x=>x.tipo||x.n).map(x=>`   – ${x.tipo||'Sem tipo'}: ${EUR2.format(x.val)} (${x.n})`),
   ...(m.cliVal.length?['  Por cliente:',...m.cliVal.map(x=>`   – ${x.cliente}: ${EUR2.format(x.val)} (${x.n})`)]:[]),
-  `• OTD (prontas a expedir até à data acordada): ${m.otd==null?'—':m.otd+'%'} — ${m.eOnTime} a tempo, ${m.eLateDel} em atraso`,
+  `• OTD (expedidas até à data solicitada): ${m.otd==null?'—':m.otd+'%'} — ${m.eOnTime} a tempo, ${m.eLateDel} em atraso`,
   ...m.cliOtd.map(x=>`   – ${x.cliente}: ${Math.round(100*x.ok/x.tot)}% (${x.ok} de ${x.tot})`),'',
   'ORÇAMENTOS',`• Pedidos: ${m.pPed}`,`• Convertidos em encomenda: ${m.pConv}`,`• Não convertidos: ${m.pNConv}`,`• Taxa de conversão: ${dec?Math.round(100*m.pConv/dec)+'%':'—'}`,`• Tempo médio de resposta: ${m.tempo==null?'—':m.tempo+' dias'}`,'',
   'RECLAMAÇÕES',`• Recebidas: ${m.rRec} (${m.rAlta} de prioridade alta)`,`• Resolvidas: ${m.rRes}`,'',
@@ -1147,14 +1159,13 @@ function fieldsFor(t,r){
     fld('prazo','Concluído — prazo de resposta',dt('prazo',r.prazo),0,1)+fld('notas','Notas',ta('notas',r.notas),1);
   if(t==='enc'){
     const P=DB.projetos.map(p=>p.ref).reverse();
-    return fld('ref','Referência <span class="req">*</span>',`<input name="ref" value="${esc(r.ref)}" autocomplete="off" spellcheck="false">`)+fld('estado','Estado',sl('estado',ST.enc,r.estado))+
+    return fld('ref','Referência <span class="req">*</span>',`<input name="ref" value="${esc(r.ref)}" autocomplete="off" spellcheck="false">`)+fld('estado','Estado',sl('estado',ST.enc.includes(r.estado)?ST.enc:ST.enc.concat([r.estado]),r.estado))+
     fld('descricao','Descrição',tx('descricao',r.descricao,'Ex.: Guardas de varanda'),1,1)+
     fld('cliente','Cliente',`<select name="cliente">${cliOpts(r.cliente)}</select>`,0,1)+fld('projeto','Projeto / orçamento de origem',sl('projeto',P,r.projeto,'— nenhum —'))+
     fld('responsavel','Responsável',sl('responsavel',teamWith(r.responsavel),r.responsavel,ORC.length?null:'— defina a equipa —'),0,1)+fld('tipo','Tipo',sl('tipo',TIPOS,r.tipo,'— por definir —'))+fld('dataEnc','Data da encomenda',dt('dataEnc',r.dataEnc),0,1)+
     fld('valor','Valor da encomenda (€)',`<input name="valor" type="number" min="0" step="0.01" value="${esc(r.valor??'')}" placeholder="0,00">`)+
-    (EDIT_NEW?`<label class="desenho full"><input type="checkbox" name="temDesenho"> <span><b>Já tem desenho</b> — a encomenda passa logo para “Enc. a fornecedor”</span></label>`:'')+
-    `<div class="sep">Datas previstas para cada estado <button type="button" class="btn small" data-act="autoDates">Calcular automaticamente</button></div>`+
-    FASES.map((f,i)=>fld('d'+i,i===3?'Pronta a expedir — <b style="color:var(--text)">data acordada com o cliente</b>':f.n,dt('d'+i,r.datas&&r.datas[i]),0,i===3)).join('')+fld('notas','Notas',ta('notas',r.notas),1);
+    `<div class="sep">Datas${r.refSynere?' <span class="muted" style="font-weight:400">· vêm do portal Synere e são atualizadas de hora a hora</span>':''}</div>`+
+    fld('dataSol','Data solicitada (acordada com o cliente)',dt('dataSol',r.dataSol))+fld('dataExp','Data de expedição',dt('dataExp',r.dataExp))+fld('notas','Notas',ta('notas',r.notas),1);
   }
   if(t==='recl'){
     const E=DB.encomendas.map(e=>e.ref).reverse();
@@ -1178,8 +1189,8 @@ function openForm(t,ref){
     const pre=F[t]||{};
     if(t==='ata'){openAta(null,CLI_SEL?(DB.clientes.find(c=>c.id===CLI_SEL)||{}).nome:'');return}
     if(t==='proj')r={ref:nextRef('proj'),nome:'',cliente:pre.cliente||'',orcamentista:'',dataPedido:TODAY,prazo:addDays(TODAY,7),datas:[TODAY,addDays(TODAY,1),addDays(TODAY,7)],estado:ST.proj[0],notas:''};
-    if(t==='enc'&&CONV_FROM){const pj=DB.projetos.find(p=>p.ref===CONV_FROM);CONV_FROM=null;r={ref:nextRef('enc'),valor:'',descricao:pj.nome,cliente:pj.cliente,projeto:pj.ref,tipo:pj.tipo||'',responsavel:pj.orcamentista||ORC[0]||'',dataEnc:TODAY,datas:FASE_OFFS.map(o=>addDays(TODAY,o)),estado:ST.enc[0],notas:''}}
-    else if(t==='enc')r={ref:nextRef('enc'),valor:'',descricao:'',cliente:pre.cliente||'',projeto:'',tipo:'',responsavel:ORC[0]||'',dataEnc:TODAY,datas:FASE_OFFS.map(o=>addDays(TODAY,o)),estado:ST.enc[0],notas:''};
+    if(t==='enc'&&CONV_FROM){const pj=DB.projetos.find(p=>p.ref===CONV_FROM);CONV_FROM=null;r={ref:nextRef('enc'),valor:'',descricao:pj.nome,cliente:pj.cliente,projeto:pj.ref,tipo:pj.tipo||'',responsavel:pj.orcamentista||ORC[0]||'',dataEnc:TODAY,dataSol:addDays(TODAY,21),dataExp:'',estado:ST.enc[0],notas:''}}
+    else if(t==='enc')r={ref:nextRef('enc'),valor:'',descricao:'',cliente:pre.cliente||'',projeto:'',tipo:'',responsavel:ORC[0]||'',dataEnc:TODAY,dataSol:addDays(TODAY,21),dataExp:'',estado:ST.enc[0],notas:''};
     if(t==='recl')r={ref:nextRef('recl'),assunto:'',cliente:pre.cliente||'',encomenda:'',responsavel:ORC[0]||'',prioridade:'Média',dataAbertura:TODAY,prazo:addDays(TODAY,14),estado:ST.recl[0],notas:''};
     if(t==='cli'||t==='pros')r={id:nextRef('cli'),nome:'',localidade:'',morada:'',nif:'',fase:'Novo contacto',origem:'Contacto direto',contactos:[]};
   }else r=listOf(t).find(x=>(x.ref||x.id)===ref);
@@ -1245,7 +1256,7 @@ function submitForm(){
   if(t==='cli'||t==='pros'){r.contactos=CONTS.map(x=>({nome:(x.nome||'').trim(),cargo:(x.cargo||'').trim(),telefone:(x.telefone||'').trim(),email:(x.email||'').trim()})).filter(x=>x.nome||x.telefone||x.email);
     const f0=r.contactos[0]||{};r.contacto=f0.nome||'';r.telefone=f0.telefone||'';r.email=f0.email||''}
   if(t==='enc'){r.valor=r.valor===''?'':Math.round(parseFloat(String(r.valor).replace(',','.'))*100)/100;if(Number.isNaN(r.valor))r.valor=''}
-  if(t==='enc'){const de=r.dataEnc;r.datas=FASES.map((_,i)=>g('d'+i)||addDays(de,FASE_OFFS[i]))}
+  if(t==='enc'){r.dataSol=g('dataSol');r.dataExp=g('dataExp');delete r.datas}
   if(t==='enc'&&r.projeto){const pj=DB.projetos.find(p=>p.ref===r.projeto);if(pj){pj.naoConv=null;if(pj.estado!=='Concluído'){pj.estado='Concluído';(pj.hist=pj.hist||[]).push({e:'Concluído',d:TODAY})}if(!r.tipo&&pj.tipo)r.tipo=pj.tipo}}
   if(t==='proj'){r.datas=[r.dataPedido,g('d1')||minD(addDays(r.dataPedido,2),r.prazo),r.prazo]}
   let extra='';
@@ -1254,14 +1265,31 @@ function submitForm(){
     else if(c&&t==='proj'&&(c.fase==='Novo contacto'||c.fase==='Em negociação')&&isNew){c.fase='Em negociação'}}
   if(t!=='cli'&&t!=='pros'){
     const ne=g('estado');
-    if(isNew){r.estado=ne;r.hist=[{e:ne,d:TODAY}];if(t==='enc'&&fd.get('temDesenho')&&ne!=='Em desenho')r.hist=[{e:'Em desenho',d:TODAY},{e:ne,d:TODAY}]}
+    if(isNew){r.estado=ne;r.hist=[{e:ne,d:TODAY}];if(t==='enc'&&ne==='Fechada'&&!r.dataExp)r.dataExp=TODAY}
     else if(ne!==r.estado){r.estado=ne;r.hist.push({e:ne,d:TODAY})}
   }else if(!isNew&&oldName&&oldName!==r.nome){['projetos','encomendas','reclamacoes','atas'].forEach(l=>DB[l].forEach(x=>{if(x.cliente===oldName)x.cliente=r.nome}))}
   save();closeModal();render();
   toast((isNew?`${r.ref||r.id} adicionado`:`${r.ref||r.id} guardado — dashboard atualizado`)+extra);
 }
+function openEncDetail(ref){
+  const e=DB.encomendas.find(x=>x.ref===ref);if(!e)return;const cl=DB.clientes.find(c=>c.nome===e.cliente);
+  const iv=(k,v)=>`<div><div class="k">${k}</div><div class="v">${v||'—'}</div></div>`;
+  const late=isLate('enc',e),fora=e.estado==='Fechada'&&e.dataExp&&e.dataSol&&e.dataExp>e.dataSol;
+  openModal(`<div class="modal-h"><h3>${esc(e.refSynere||e.ref)}</h3><span class="grow"></span><span class="pill ${COLORS[e.estado]||'c-gray'}">${esc(e.estado)}</span><button class="btn ghost" data-act="close">✕</button></div>
+  <div class="modal-b">
+    <div class="info-grid">
+      ${iv(cl&&cl.tipo==='Prospect'?'Prospect':'Cliente',esc(e.cliente)+(cl?` <span class="muted">${esc(cl.id)}</span>`:''))}${iv('Ref. cliente / descrição',esc(e.descricao))}${iv('Responsável',respSel('enc',e))}
+      ${iv('Data da encomenda',fmt(e.dataEnc))}${iv('Data solicitada',e.dataSol?`<span class="${late?'late':''}">${fmt(e.dataSol)}</span>${late?`<span class="late-tag">${-diffDays(TODAY,e.dataSol)}d atraso</span>`:''}`:'—')}${iv('Data de expedição',e.dataExp?`<span class="${fora?'late':''}">${fmt(e.dataExp)}</span>${e.estado==='Fechada'?(fora?'<span class="late-tag">fora do prazo</span>':'<span class="pill c-green" style="font-size:11px;padding:1px 8px;margin-left:6px">a tempo</span>'):''}`:'—')}
+      ${iv('Valor',e.valor!==''&&e.valor!=null?money(e.valor):'—')}${iv('Tipo',e.tipo?tipoTag(e):'—')}${iv('Projeto / orçamento',esc(e.projeto||'—'))}
+    </div>
+    ${e.notas?`<div class="note" style="max-width:none;white-space:normal">✎ ${esc(e.notas)}</div>`:''}
+    ${e.refSynere?`<div class="muted" style="font-size:12px;margin-top:12px">⟳ Encomenda do portal Synere: o estado e as datas são atualizados automaticamente. O tipo, o responsável e as notas são seus.</div>`:''}
+  </div>
+  <div class="modal-f"><button class="btn" data-act="editFromDetail" data-t="enc" data-ref="${esc(ref)}" style="margin-right:auto">Editar ficha</button><button class="btn primary" data-act="close">Fechar</button></div>`);
+}
 function openDetail(t,ref){
   if(ref===undefined){ref=t;t='enc'}
+  if(t==='enc')return openEncDetail(ref);
   const e=listOf(t).find(x=>x.ref===ref);if(!e)return;
   const FS=FZ[t],idx=ST[t].indexOf(e.estado),done=isDone(t,e);
   const step=(f,i)=>{
@@ -1307,7 +1335,7 @@ function situacaoText(n){
   const P=DB.projetos.filter(p=>p.cliente===n&&!isDone('proj',p)),E=DB.encomendas.filter(e=>e.cliente===n&&!isDone('enc',e)),R=DB.reclamacoes.filter(r=>r.cliente===n&&!isDone('recl',r)),A=pendentes(n);
   const sec=(t,items,empty)=>`<p><b>${t}</b></p><ul>${items.length?items.map(x=>`<li>${x}</li>`).join(''):`<li>${empty}</li>`}</ul>`;
   return sec('Orçamentos em aberto',P.map(p=>`${esc(p.ref)} — ${esc(p.nome)} — ${esc(p.estado)} · resposta prevista ${fmt(p.datas[2])}${isLate('proj',p)?' <b>(atrasado)</b>':''}`),'Sem orçamentos em aberto')+
-    sec('Encomendas em curso',E.map(e=>{const i=Math.min(ST.enc.indexOf(e.estado)+1,4);return `${esc(e.ref)} — ${esc(e.descricao)} — ${esc(e.estado)} · próxima fase: ${esc(proxNome('enc',i))} a ${fmt(dueDate('enc',e))}${isLate('enc',e)?' <b>(atrasada)</b>':''} · data acordada ${fmt(e.datas[3])}`}),'Sem encomendas em curso')+
+    sec('Encomendas em aberto',E.map(e=>`${esc(e.refSynere||e.ref)} — ${esc(e.descricao)} · data solicitada ${fmt(e.dataSol)}${isLate('enc',e)?' <b>(atrasada)</b>':''}`),'Sem encomendas em aberto')+
     sec('Reclamações abertas',R.map(r=>`${esc(r.ref)} — ${esc(r.assunto)} — ${esc(r.estado)} · prazo ${fmt(r.prazo)}`),'Sem reclamações abertas')+
     sec('Ações pendentes de reuniões anteriores',A.map(x=>`${esc(x.d)} — ${esc(x.resp)} — até ${fmt(x.prazo)} (${esc(x.ata)})`),'Sem ações pendentes');
 }
@@ -1499,7 +1527,7 @@ function synDate(v){
   m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:'';
 }
 function synNum(v){if(typeof v==='number')return v;let s=String(v??'').replace(/[€\s]/g,'');if(!s)return '';if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');else if(s.includes(','))s=s.replace(',','.');const n=parseFloat(s);return Number.isFinite(n)?n:''}
-const SYN_FIELDS=[['enc','Nº encomenda',1],['refcli','Ref. cliente (descrição)'],['data','Data da encomenda'],['clicod','Cliente — código'],['clinome','Cliente — nome'],['dsol','Data solicitada (= data acordada)'],['valor','Valor'],['estab','Estab.'],['estado','Estado (Em Aberto / Fechada)']];
+const SYN_FIELDS=[['enc','Nº encomenda',1],['refcli','Ref. cliente (descrição)'],['data','Data da encomenda'],['clicod','Cliente — código'],['clinome','Cliente — nome'],['dsol','Data solicitada (= data acordada)'],['dexp','Data de expedição'],['valor','Valor'],['estab','Estab.'],['estado','Estado (Em Aberto / Fechada)']];
 function synGuess(H){
   const h=H.map(normH),f=re=>h.findIndex(x=>re.test(x)),m={};
   m.enc=f(/^(n|no|num|numero|n o)? ?encomenda$|^n encomenda|^encomenda$|^documento$|^n doc/);if(m.enc<0)m.enc=f(/encomenda/);
@@ -1512,6 +1540,7 @@ function synGuess(H){
   if(solo>=0){if(m.clinome<0)m.clinome=solo;else if(m.clicod<0)m.clicod=solo}
   m.valor=f(/valor|total|montante|liquido|importancia/);
   m.estab=f(/estab/);
+  m.dexp=f(/expedi/);if(m.dexp===m.dsol)m.dexp=-1;
   m.estado=f(/^estado|situacao|status/);
   return m;
 }
@@ -1537,23 +1566,22 @@ function synMatch(raws){
     if(!cod&&nome){const mm=nome.match(/^([A-Z0-9]{3,10})\s+(.+)$/);if(mm&&/\d/.test(mm[1])){cod=mm[1];nome=mm[2]}}
     const c=byId[cod.toUpperCase()]||byId[nome.toUpperCase()]||byName[normH(nome)]||(cod&&byName[normH(cod)]);
     if(!c){other++;return}
-    out.push({c,enc,refcli:String(r.refcli??'').trim(),data:synDate(r.data),dsol:synDate(r.dsol),valor:r.valor===''||r.valor==null?'':synNum(r.valor),estab:String(r.estab??'').trim(),fechada:SYN_FECHADA.test(normH(r.estado))});
+    out.push({c,enc,refcli:String(r.refcli??'').trim(),data:synDate(r.data),dsol:synDate(r.dsol),dexp:synDate(r.dexp),valor:r.valor===''||r.valor==null||r.valor==='null'?'':synNum(r.valor),estab:String(r.estab??'').trim(),estado:synEstado(r.estado??'')});
   });
   return{out,other};
 }
 function synRows(){
   const m=SYN.map,g=(r,k)=>m[k]>=0?r[m[k]]:'';
-  return synMatch(SYN.data.map(r=>({enc:g(r,'enc'),refcli:g(r,'refcli'),data:g(r,'data'),clicod:g(r,'clicod'),clinome:g(r,'clinome'),dsol:g(r,'dsol'),valor:m.valor>=0?g(r,'valor'):'',estab:g(r,'estab'),estado:g(r,'estado')})));
+  return synMatch(SYN.data.map(r=>({enc:g(r,'enc'),refcli:g(r,'refcli'),data:g(r,'data'),clicod:g(r,'clicod'),clinome:g(r,'clinome'),dsol:g(r,'dsol'),dexp:g(r,'dexp'),valor:m.valor>=0?g(r,'valor'):'',estab:g(r,'estab'),estado:g(r,'estado')})));
 }
 const synRefOf=enc=>enc.replace(/[^A-Za-z0-9_.~:@+-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
 function synPlan(src){
   const {out,other}=src||synRows();const plan=[];
   out.forEach(x=>{const ref=synRefOf(x.enc);const e=DB.encomendas.find(k=>k.refSynere===x.enc||k.ref===ref);
     if(!e){plan.push({kind:'new',x,ref});return}
-    const ch=[];if(x.data&&x.data!==e.dataEnc)ch.push('data');if(x.dsol&&x.dsol!==e.datas[3])ch.push('data acordada');
+    const ch=[];if(x.data&&x.data!==e.dataEnc)ch.push('data');if(x.dsol&&x.dsol!==e.dataSol)ch.push('data solicitada');if(x.dexp!==(e.dataExp||''))ch.push('data expedição');if(x.estado&&x.estado!==e.estado)ch.push('estado');if(x.enc!==e.refSynere)ch.push('ref');
     if(x.valor!==''&&+x.valor!==+e.valor)ch.push('valor');if(x.refcli&&e.descricao===e.synDesc&&x.refcli!==e.descricao)ch.push('descrição');
     if(e.cliente!==x.c.nome)ch.push('cliente');
-    if(x.fechada&&e.estado!=='Expedida')ch.push('fechada');
     plan.push({kind:ch.length?'upd':'same',x,e,ch});
   });
   return{plan,other};
@@ -1572,7 +1600,7 @@ function synPreview(){
       ${Object.values(per).sort((a,b)=>b.n-a.n).map(r=>`<tr><td><span class="sdot" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:${cliColor(r.c.nome)}"></span><b>${esc(r.c.nome)}</b> <span class="muted">${esc(r.c.id)}</span></td><td class="num">${r.n}</td><td class="num"><b style="color:var(--green)">${r.nw||''}</b></td><td class="num"><b style="color:var(--amber)">${r.up||''}</b></td><td class="num muted">${r.sm||''}</td></tr>`).join('')}
       </tbody></table>`:`<div class="empty">Nenhuma encomenda dos seus clientes neste ficheiro.${SYN.map.clicod<0&&SYN.map.clinome<0?' Indique a coluna do cliente acima.':''}</div>`}
     ${other?`<div class="muted" style="margin-top:10px;font-size:12.5px">${other} linha${other>1?'s':''} de outros clientes (não registados na ferramenta) ${other>1?'são ignoradas':'é ignorada'}.</div>`:''}
-    <label class="donebox" style="margin-top:14px"><input type="checkbox" id="synUpd"${SYN.upd?' checked':''}> Atualizar encomendas que já existem (data, data acordada, valor; as “Fechadas” no Synere passam a Expedida) — o tipo e o responsável nunca são alterados</label>
+    <label class="donebox" style="margin-top:14px"><input type="checkbox" id="synUpd"${SYN.upd?' checked':''}> Atualizar encomendas que já existem (estado, datas e valor do portal) — o tipo, o responsável e as notas nunca são alterados</label>
   </div>
   <div class="modal-f"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" data-act="synGo"${nNew+(SYN.upd?nUpd:0)?'':' disabled'}>Importar ${nNew} nova${nNew===1?'':'s'}${SYN.upd&&nUpd?` e atualizar ${nUpd}`:''}</button></div>`;
 }
@@ -1580,14 +1608,13 @@ function synApplyCore(src,upd){
   const {plan}=synPlan(src);let nNew=0,nUpd=0;
   plan.forEach(p=>{const x=p.x;
     if(p.kind==='new'){
-      const de=x.data||TODAY,acord=x.dsol&&x.dsol>=de?x.dsol:addDays(de,FASE_OFFS[3]);
-      const datas=[0,1,2].map(i=>minD(addDays(de,FASE_OFFS[i]),acord));datas.push(acord,addDays(acord,2));
+      const de=x.data||TODAY,est=x.estado||'Em Aberto';
       DB.encomendas.push({ref:p.ref,refSynere:x.enc,origem:'Synere',synDesc:x.refcli||x.enc,descricao:x.refcli||x.enc,cliente:x.c.nome,projeto:'',tipo:'',responsavel:'',
-        dataEnc:de,valor:x.valor,datas,estado:x.fechada?'Expedida':ST.enc[0],notas:x.estab?`Estab. ${x.estab}`:'',hist:x.fechada?[{e:ST.enc[0],d:de},{e:'Expedida',d:TODAY}]:[{e:ST.enc[0],d:de}]});nNew++;
+        dataEnc:de,dataSol:x.dsol||'',dataExp:x.dexp||'',valor:x.valor,estado:est,notas:x.estab?`Estab. ${x.estab}`:'',hist:est==='Em Aberto'?[{e:est,d:de}]:[{e:'Em Aberto',d:de},{e:est,d:x.dexp||TODAY}]});nNew++;
     }else if(p.kind==='upd'&&upd){const e=p.e;e.refSynere=x.enc;
-      if(x.data)e.dataEnc=x.data;if(x.dsol&&x.dsol!==e.datas[3]){e.datas[3]=x.dsol;if(e.datas[4]<x.dsol)e.datas[4]=addDays(x.dsol,2)}
+      if(x.data)e.dataEnc=x.data;if(x.dsol)e.dataSol=x.dsol;e.dataExp=x.dexp||'';
       if(x.valor!=='')e.valor=x.valor;if(x.refcli&&e.descricao===e.synDesc){e.descricao=x.refcli;e.synDesc=x.refcli}e.cliente=x.c.nome;
-      if(x.fechada&&e.estado!=='Expedida'){e.estado='Expedida';(e.hist=e.hist||[]).push({e:'Expedida',d:TODAY})}nUpd++}
+      if(x.estado&&x.estado!==e.estado){e.estado=x.estado;(e.hist=e.hist||[]).push({e:x.estado,d:x.estado==='Fechada'&&x.dexp?minD(x.dexp,TODAY):TODAY})}nUpd++}
   });
   return{nNew,nUpd};
 }
@@ -1798,7 +1825,7 @@ document.addEventListener('change',e=>{
   if(el.name==='projeto'&&el.form&&el.form.id==='frm'&&EDIT&&EDIT.t==='enc'){const pj=DB.projetos.find(p=>p.ref===el.value);if(pj){const f=el.form;if(pj.tipo)f.tipo.value=pj.tipo;if(!f.descricao.value)f.descricao.value=pj.nome;if(!f.cliente.value)f.cliente.value=pj.cliente;if(pj.orcamentista&&!f.responsavel.value)f.responsavel.value=pj.orcamentista}return}
   if(el.dataset.act==='resp'){const t=el.dataset.t,r=listOf(t).find(x=>x.ref===el.dataset.ref);if(r){r[RKEY[t]]=el.value;let msg=`${r.ref}: ${t==='proj'?'orçamentista':'responsável'} — ${el.value||'por definir'}`;
     if(t==='proj'&&el.value&&r.estado==='Aberto'){r.estado='Orçamentista definido';(r.hist=r.hist||[]).push({e:r.estado,d:TODAY});msg+=' · estado passou a “Orçamentista definido”'}
-    save();if(ov.classList.contains('open')&&md.querySelector('.tl'))openDetail(t,r.ref);refresh();toast(msg)}return}
+    save();if(ov.classList.contains('open')&&(md.querySelector('.tl')||t==='enc'&&md.querySelector('.info-grid')&&!md.querySelector('#frm')))openDetail(t,r.ref);refresh();toast(msg)}return}
   if(el.dataset.act==='pfase'){const c=DB.clientes.find(x=>x.id===el.dataset.id);if(c){c.fase=el.value;save();el.className='state '+(PF_C[el.value]||'c-gray');updateNav();toast(`${c.nome}: fase “${el.value}”`)}return}
   if(el.dataset.act==='acaoOk'){const at=DB.atas.find(x=>x.id===el.dataset.ata);if(at){at.acoes[+el.dataset.i].ok=el.checked;save();refresh();toast(el.checked?'Ação concluída':'Ação reaberta')}return}
   if(el.dataset.af!=null){const i=+el.dataset.ai;ATA.acoes[i][el.dataset.af]=el.type==='checkbox'?el.checked:el.value;return}
@@ -1837,6 +1864,7 @@ document.addEventListener('click',e=>{
   if(act==='synGo'){synApply();return}
   if(act==='valView'){VALVIEW=a.dataset.v;render();return}
   if(act==='tipoGo'){F.enc=Object.assign(blankF(),{tipo:a.dataset.tipo||'__none',de:MONTH+'-01',ate:MONTH+'-31',done:true});saveF();location.hash='encomendas';return}
+  if(act==='encCli'){F.enc=Object.assign(blankF(),{cliente:a.dataset.cli});saveF();location.hash='encomendas';return}
   if(act==='encState'){F.enc=Object.assign(blankF(),{estado:a.dataset.s});saveF();location.hash='encomendas';return}
   if(act==='openAlert'||act==='openRec'){const t=a.dataset.t;if(t==='enc'||t==='proj')openDetail(t,a.dataset.ref);else openForm(t,a.dataset.ref);return}
   if(act==='copyMonth'){
