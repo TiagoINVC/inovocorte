@@ -886,6 +886,7 @@ function render(){
    ========================================================= */
 function renderList(t){
   const cfg=TBL[t],f=F[t];
+  if(t==='enc'){const li=CFG.synImport;document.getElementById('topActions').innerHTML=`<div style="display:flex;align-items:center;gap:8px">${li?`<span class="muted" style="font-size:12px">Última importação: ${fmt(li.data)}</span>`:''}<button class="btn" data-act="synImport"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Importar do Synere</button></div>`}
 
   const on=k=>f[k]?' on':'';
   let fx=`<div class="f${on('q')}"><label>Pesquisa</label><input type="search" data-f="q" value="${esc(f.q)}" placeholder="Referência, nome, cliente…"></div>`;
@@ -1447,6 +1448,141 @@ function renderCliDetail(){
 }
 
 function askNaoConv(ref){const p=DB.projetos.find(x=>x.ref===ref);openModal(`<div class="modal-h"><h3>${esc(p.ref)} — não convertido</h3><span class="grow"></span><button class="btn ghost" data-act="close">✕</button></div><div class="modal-b"><div class="form"><div class="f full"><label>Motivo</label><select id="ncMot">${opt(MOTIVOS,'Preço')}</select></div><div class="f full"><label>Observações</label><textarea id="ncNota"></textarea></div></div></div><div class="modal-f"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" data-act="saveNaoConv" data-ref="${esc(p.ref)}">Guardar</button></div>`)}
+/* =========================================================
+   Importar encomendas do Synere (exportação CSV ou XLSX)
+   ========================================================= */
+let SYN=null;
+const normH=h=>String(h??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+async function inflateRaw(u8){return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+async function readZip(buf){
+  const u=new Uint8Array(buf),dv=new DataView(buf);let e=u.length-22;
+  while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('zip');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const files={};const td=new TextDecoder();
+  for(let i=0;i<n;i++){
+    const meth=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=td.decode(u.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+    const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const data=u.subarray(ds,ds+csz);
+    files[name]={meth,data};
+  }
+  return async name=>{const f=files[name];if(!f)return null;const b=f.meth===8?await inflateRaw(f.data):f.data;return td.decode(b)};
+}
+async function readXlsx(buf){
+  const get=await readZip(buf);const X=t=>new DOMParser().parseFromString(t,'application/xml');
+  let sheet='xl/worksheets/sheet1.xml';
+  try{const wb=X(await get('xl/workbook.xml')),rels=X(await get('xl/_rels/workbook.xml.rels'));const sh=wb.getElementsByTagName('sheet')[0];
+    const rid=sh.getAttribute('r:id')||sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
+    const rel=[...rels.getElementsByTagName('Relationship')].find(r=>r.getAttribute('Id')===rid);if(rel){const t=rel.getAttribute('Target');sheet=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'')}}catch(e){}
+  const ssT=await get('xl/sharedStrings.xml');const ss=ssT?[...X(ssT).getElementsByTagName('si')].map(x=>x.textContent):[];
+  const doc=X(await get(sheet));const rows=[];
+  const col=r=>{let c=0;for(const ch of r.replace(/\d+/g,''))c=c*26+ch.charCodeAt(0)-64;return c-1};
+  [...doc.getElementsByTagName('row')].forEach(row=>{const out=[];[...row.getElementsByTagName('c')].forEach(c=>{const t=c.getAttribute('t'),v=c.getElementsByTagName('v')[0];let val='';
+    if(t==='s')val=ss[+(v&&v.textContent)]??'';else if(t==='inlineStr')val=(c.getElementsByTagName('is')[0]||{}).textContent||'';else if(t==='str'||t==='b'||t==='e')val=v?v.textContent:'';else val=v?Number(v.textContent):'';
+    out[col(c.getAttribute('r'))]=val});rows.push(Array.from(out,x=>x??''))});
+  return rows;
+}
+function readCsv(text){
+  text=text.replace(/^﻿/,'');const first=text.split(/\r?\n/)[0]||'';
+  const d=[';','\t',','].map(c=>[c,first.split(c).length]).sort((a,b)=>b[1]-a[1])[0][0];
+  const rows=[];let row=[],cur='',q=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}
+    else if(ch==='"')q=true;else if(ch===d){row.push(cur);cur=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}else cur+=ch}
+  if(cur||row.length){row.push(cur);rows.push(row)}
+  return rows.filter(r=>r.some(x=>String(x).trim()));
+}
+function synDate(v){
+  if(typeof v==='number'&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`}
+  const s=String(v??'').trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);if(m){let y=+m[3];if(y<100)y+=2000;return `${y}-${pad(+m[2])}-${pad(+m[1])}`}
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:'';
+}
+function synNum(v){if(typeof v==='number')return v;let s=String(v??'').replace(/[€\s]/g,'');if(!s)return '';if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');else if(s.includes(','))s=s.replace(',','.');const n=parseFloat(s);return Number.isFinite(n)?n:''}
+const SYN_FIELDS=[['enc','Nº encomenda',1],['refcli','Ref. cliente (descrição)'],['data','Data da encomenda'],['clicod','Cliente — código'],['clinome','Cliente — nome'],['dsol','Data solicitada (= data acordada)'],['valor','Valor'],['estab','Estab.']];
+function synGuess(H){
+  const h=H.map(normH),f=re=>h.findIndex(x=>re.test(x)),m={};
+  m.enc=f(/^(n|no|num|numero|n o)? ?encomenda$|^n encomenda|^encomenda$|^documento$|^n doc/);if(m.enc<0)m.enc=f(/encomenda/);
+  m.refcli=f(/ref\w* (do )?cliente|cliente ref|referencia cliente/);
+  m.dsol=f(/solicitad|data (de )?entrega|prevista/);
+  m.data=h.findIndex((x,i)=>i!==m.dsol&&(/^data$|data (da )?(encomenda|documento|doc)|^data doc/.test(x)));if(m.data<0)m.data=h.findIndex((x,i)=>i!==m.dsol&&/^data/.test(x));
+  m.clicod=f(/(cod|codigo|n) (do )?(cliente|terceiro)|cliente cod|^terceiro$|^cod cliente/);
+  m.clinome=h.findIndex((x,i)=>i!==m.clicod&&/nome (do )?cliente|cliente nome|razao social|^nome$/.test(x));
+  const solo=h.findIndex(x=>x==='cliente');
+  if(solo>=0){if(m.clinome<0)m.clinome=solo;else if(m.clicod<0)m.clicod=solo}
+  m.valor=f(/valor|total|montante|liquido|importancia/);
+  m.estab=f(/estab/);
+  return m;
+}
+function synPick(){
+  const i=document.createElement('input');i.type='file';i.accept='.csv,.xlsx,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  i.onchange=async()=>{const file=i.files[0];if(!file)return;
+    try{const buf=await file.arrayBuffer();let rows;
+      if(/\.xlsx$/i.test(file.name)||new Uint8Array(buf.slice(0,2)).join()==='80,75')rows=await readXlsx(buf);
+      else{let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){t=new TextDecoder('windows-1252').decode(buf)}rows=readCsv(t)}
+      const hi=rows.slice(0,15).findIndex(r=>r.some(x=>/encomenda/.test(normH(x))));if(hi<0)throw new Error('cab');
+      const H=rows[hi].map(x=>String(x??'').trim()),data=rows.slice(hi+1).filter(r=>r.some(x=>String(x??'').trim()));
+      SYN={file:file.name,H,data,map:synGuess(H),upd:true};openModal('<div id="synBox"></div>',true);synPreview();
+    }catch(e){toast(e.message==='cab'?'Não encontrei a coluna “Nº Encomenda” nesse ficheiro':'Não foi possível ler o ficheiro — use a exportação CSV ou XLSX do Synere')}};
+  i.click();
+}
+function synRows(){
+  const m=SYN.map,g=(r,k)=>m[k]>=0?r[m[k]]:'';
+  const byId={},byName={};DB.clientes.forEach(c=>{byId[String(c.id).toUpperCase()]=c;byName[normH(c.nome)]=c});
+  const out=[];let other=0;
+  SYN.data.forEach(r=>{
+    const enc=String(g(r,'enc')??'').trim();if(!enc)return;
+    let cod=String(g(r,'clicod')??'').trim(),nome=String(g(r,'clinome')??'').trim();
+    if(!cod&&nome){const mm=nome.match(/^([A-Z0-9]{3,10})\s+(.+)$/);if(mm&&/\d/.test(mm[1])){cod=mm[1];nome=mm[2]}}
+    const c=byId[cod.toUpperCase()]||byId[nome.toUpperCase()]||byName[normH(nome)]||(cod&&byName[normH(cod)]);
+    if(!c){other++;return}
+    out.push({c,enc,refcli:String(g(r,'refcli')??'').trim(),data:synDate(g(r,'data')),dsol:synDate(g(r,'dsol')),valor:m.valor>=0?synNum(g(r,'valor')):'',estab:String(g(r,'estab')??'').trim()});
+  });
+  return{out,other};
+}
+const synRefOf=enc=>enc.replace(/[^A-Za-z0-9_.~:@+-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
+function synPlan(){
+  const {out,other}=synRows();const plan=[];
+  out.forEach(x=>{const ref=synRefOf(x.enc);const e=DB.encomendas.find(k=>k.refSynere===x.enc||k.ref===ref);
+    if(!e){plan.push({kind:'new',x,ref});return}
+    const ch=[];if(x.data&&x.data!==e.dataEnc)ch.push('data');if(x.dsol&&x.dsol!==e.datas[3])ch.push('data acordada');
+    if(x.valor!==''&&+x.valor!==+e.valor)ch.push('valor');if(x.refcli&&e.descricao===e.synDesc&&x.refcli!==e.descricao)ch.push('descrição');
+    if(e.cliente!==x.c.nome)ch.push('cliente');
+    plan.push({kind:ch.length?'upd':'same',x,e,ch});
+  });
+  return{plan,other};
+}
+function synPreview(){
+  const {plan,other}=synPlan();const box=document.getElementById('synBox');if(!box)return;
+  const per={};plan.forEach(p=>{const k=p.x.c.id;per[k]=per[k]||{c:p.x.c,n:0,nw:0,up:0,sm:0};per[k].n++;per[k][p.kind==='new'?'nw':p.kind==='upd'?'up':'sm']++});
+  const nNew=plan.filter(p=>p.kind==='new').length,nUpd=plan.filter(p=>p.kind==='upd').length;
+  const sel=(k)=>`<select data-synmap="${k}"><option value="-1">— nenhuma —</option>${SYN.H.map((h,i)=>`<option value="${i}"${SYN.map[k]===i?' selected':''}>${esc(h||'(coluna '+(i+1)+')')}</option>`).join('')}</select>`;
+  box.innerHTML=`<div class="modal-h"><h3>Importar encomendas do Synere</h3><span class="grow"></span><button class="btn ghost" data-act="close">✕</button></div>
+  <div class="modal-b">
+    <div class="muted" style="margin-bottom:12px">📄 <b style="color:var(--text)">${esc(SYN.file)}</b> · ${SYN.data.length} linhas lidas. Só são importadas as encomendas dos clientes que existem na ferramenta (pela referência, ex.: T004591, ou pelo nome).</div>
+    <details${SYN.map.enc<0||SYN.map.clicod<0&&SYN.map.clinome<0?' open':''}><summary style="cursor:pointer;font-weight:600;margin-bottom:8px">Correspondência de colunas</summary>
+      <div class="form" style="margin:8px 0 14px">${SYN_FIELDS.map(([k,l])=>`<div class="f"><label>${l}</label>${sel(k)}</div>`).join('')}</div></details>
+    ${plan.length?`<table class="resp-table" style="width:100%"><thead><tr><th>Cliente</th><th class="num">Encomendas no ficheiro</th><th class="num">Novas</th><th class="num">A atualizar</th><th class="num">Sem alterações</th></tr></thead><tbody>
+      ${Object.values(per).sort((a,b)=>b.n-a.n).map(r=>`<tr><td><span class="sdot" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:${cliColor(r.c.nome)}"></span><b>${esc(r.c.nome)}</b> <span class="muted">${esc(r.c.id)}</span></td><td class="num">${r.n}</td><td class="num"><b style="color:var(--green)">${r.nw||''}</b></td><td class="num"><b style="color:var(--amber)">${r.up||''}</b></td><td class="num muted">${r.sm||''}</td></tr>`).join('')}
+      </tbody></table>`:`<div class="empty">Nenhuma encomenda dos seus clientes neste ficheiro.${SYN.map.clicod<0&&SYN.map.clinome<0?' Indique a coluna do cliente acima.':''}</div>`}
+    ${other?`<div class="muted" style="margin-top:10px;font-size:12.5px">${other} linha${other>1?'s':''} de outros clientes (não registados na ferramenta) ${other>1?'são ignoradas':'é ignorada'}.</div>`:''}
+    <label class="donebox" style="margin-top:14px"><input type="checkbox" id="synUpd"${SYN.upd?' checked':''}> Atualizar encomendas que já existem (data, data acordada, valor) — o estado, o tipo e o responsável nunca são alterados</label>
+  </div>
+  <div class="modal-f"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" data-act="synGo"${nNew+(SYN.upd?nUpd:0)?'':' disabled'}>Importar ${nNew} nova${nNew===1?'':'s'}${SYN.upd&&nUpd?` e atualizar ${nUpd}`:''}</button></div>`;
+}
+function synApply(){
+  const {plan}=synPlan();let nNew=0,nUpd=0;
+  plan.forEach(p=>{const x=p.x;
+    if(p.kind==='new'){
+      const de=x.data||TODAY,acord=x.dsol&&x.dsol>=de?x.dsol:addDays(de,FASE_OFFS[3]);
+      const datas=[0,1,2].map(i=>minD(addDays(de,FASE_OFFS[i]),acord));datas.push(acord,addDays(acord,2));
+      DB.encomendas.push({ref:p.ref,refSynere:x.enc,origem:'Synere',synDesc:x.refcli||x.enc,descricao:x.refcli||x.enc,cliente:x.c.nome,projeto:'',tipo:'',responsavel:'',
+        dataEnc:de,valor:x.valor,datas,estado:ST.enc[0],notas:x.estab?`Estab. ${x.estab}`:'',hist:[{e:ST.enc[0],d:de}]});nNew++;
+    }else if(p.kind==='upd'&&SYN.upd){const e=p.e;e.refSynere=x.enc;
+      if(x.data)e.dataEnc=x.data;if(x.dsol&&x.dsol!==e.datas[3]){e.datas[3]=x.dsol;if(e.datas[4]<x.dsol)e.datas[4]=addDays(x.dsol,2)}
+      if(x.valor!=='')e.valor=x.valor;if(x.refcli&&e.descricao===e.synDesc){e.descricao=x.refcli;e.synDesc=x.refcli}e.cliente=x.c.nome;nUpd++}
+  });
+  CFG.synImport={data:TODAY,ficheiro:SYN.file,novas:nNew,atualizadas:nUpd};
+  save();closeModal();render();toast(`Synere: ${nNew} encomenda${nNew===1?'':'s'} nova${nNew===1?'':'s'}${nUpd?`, ${nUpd} atualizada${nUpd===1?'':'s'}`:''}`);
+}
+
 function openTeam(){
   openModal(`<div class="modal-h"><h3>Equipa / orçamentistas</h3><span class="grow"></span><button class="btn ghost" data-act="close">✕</button></div>
   <div class="modal-b"><div class="muted" style="margin-bottom:8px">Um nome por linha. Estes nomes aparecem nas listas de orçamentista, responsável e nas ações das atas.</div>
@@ -1581,6 +1717,8 @@ document.addEventListener('change',e=>{
   const el=e.target;
   if(el.dataset.campoTg){const k=el.dataset.campoTg;md.querySelectorAll(`[data-campo="${k}"]`).forEach(x=>x.classList.toggle('hidden-f',!el.checked));return}
   if(el.name==='temDesenho'){const s=el.form.estado;if(el.checked&&s.value==='Em desenho')s.value='Enc. a fornecedor';else if(!el.checked&&s.value==='Enc. a fornecedor')s.value='Em desenho';return}
+  if(el.dataset.synmap){SYN.map[el.dataset.synmap]=+el.value;synPreview();return}
+  if(el.id==='synUpd'){SYN.upd=el.checked;synPreview();return}
   if(el.dataset.act==='showDone'){F[curT()].done=el.checked;if(!el.checked){const cl=CLOSED[curT()]||[];F[curT()].estado=(F[curT()].estado||'').split('|').filter(x=>x&&!cl.includes(x)).join('|')}saveF();renderTable(curT());return}
   if(el.dataset.act==='state'&&el.dataset.t==='proj'){
     const p=DB.projetos.find(x=>x.ref===el.dataset.ref),v=el.value,cur=pst(p),inDetail=ov.classList.contains('open')&&md.querySelector('.tl');
@@ -1640,6 +1778,8 @@ document.addEventListener('click',e=>{
     const map={pAb:['projetos','proj',{estado:'__abertos'}],eCur:['encomendas','enc',{estado:'__abertos'}],eLate:['encomendas','enc',{prazo:'late'}],rAb:['reclamacoes','recl',{estado:'__abertos'}]}[a.dataset.k];
     F[map[1]]=Object.assign(blankF(),map[2]);saveF();location.hash=map[0];return;
   }
+  if(act==='synImport'){synPick();return}
+  if(act==='synGo'){synApply();return}
   if(act==='valView'){VALVIEW=a.dataset.v;render();return}
   if(act==='tipoGo'){F.enc=Object.assign(blankF(),{tipo:a.dataset.tipo||'__none',de:MONTH+'-01',ate:MONTH+'-31',done:true});saveF();location.hash='encomendas';return}
   if(act==='encState'){F.enc=Object.assign(blankF(),{estado:a.dataset.s});saveF();location.hash='encomendas';return}
