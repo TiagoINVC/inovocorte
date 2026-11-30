@@ -1,5 +1,5 @@
 // Service worker mínimo: permite instalar a aplicação e abrir sem internet (exceto os gráficos).
-const CACHE='inovocorte-v6';
+const CACHE='inovocorte-v7';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(self.clients.claim())});
 self.addEventListener('fetch',e=>{

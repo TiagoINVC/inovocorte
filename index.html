@@ -624,7 +624,9 @@ async function useHandle(h,isNew){
   await kvSet('fh',FH);MODE='file';SYNC_ERR='';LOCKED=false;closeModal();
   document.getElementById('fileNote').style.display='block';document.getElementById('fileName').textContent='📁 '+FH.name;
   setSync();render();toast(isNew?`Ficheiro ${FH.name} criado`:`Dados carregados de ${FH.name}`);
+  synRestore(!!USE_GESTURE);USE_GESTURE=false;
 }
+let USE_GESTURE=false;
 async function pickFile(create){
   try{
     if(create){const h=await window.showSaveFilePicker({suggestedName:'inovocorte-dados.json',types:FILE_TYPES});await useHandle(h,true)}
@@ -632,6 +634,7 @@ async function pickFile(create){
   }catch(e){if(e&&e.name==='AbortError')return;toast(e&&e.message==='formato'?'Esse ficheiro não é um ficheiro de dados Inovocorte':'Não foi possível abrir o ficheiro')}
 }
 async function resumeFile(){
+  USE_GESTURE=true;
   const h=await kvGet('fh');if(!h)return pickFile(false);
   try{let p=await h.queryPermission({mode:'readwrite'});if(p!=='granted')p=await h.requestPermission({mode:'readwrite'});if(p!=='granted'){toast('Sem permissão para o ficheiro');return}await useHandle(h,false)}
   catch(e){toast('Não foi possível reabrir — escolha o ficheiro outra vez');pickFile(false)}
@@ -886,7 +889,7 @@ function render(){
    ========================================================= */
 function renderList(t){
   const cfg=TBL[t],f=F[t];
-  if(t==='enc'){const li=CFG.synImport;document.getElementById('topActions').innerHTML=`<div style="display:flex;align-items:center;gap:8px">${li?`<span class="muted" style="font-size:12px">Última importação: ${fmt(li.data)}</span>`:''}<button class="btn" data-act="synImport"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Importar do Synere</button></div>`}
+  if(t==='enc'){document.getElementById('topActions').innerHTML=`<div style="display:flex;align-items:center;gap:8px">${synBar()}<button class="btn" data-act="synImport" title="Importar uma exportação CSV/XLSX do Synere"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Importar ficheiro</button></div>`}
 
   const on=k=>f[k]?' on':'';
   let fx=`<div class="f${on('q')}"><label>Pesquisa</label><input type="search" data-f="q" value="${esc(f.q)}" placeholder="Referência, nome, cliente…"></div>`;
@@ -1496,7 +1499,7 @@ function synDate(v){
   m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:'';
 }
 function synNum(v){if(typeof v==='number')return v;let s=String(v??'').replace(/[€\s]/g,'');if(!s)return '';if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');else if(s.includes(','))s=s.replace(',','.');const n=parseFloat(s);return Number.isFinite(n)?n:''}
-const SYN_FIELDS=[['enc','Nº encomenda',1],['refcli','Ref. cliente (descrição)'],['data','Data da encomenda'],['clicod','Cliente — código'],['clinome','Cliente — nome'],['dsol','Data solicitada (= data acordada)'],['valor','Valor'],['estab','Estab.']];
+const SYN_FIELDS=[['enc','Nº encomenda',1],['refcli','Ref. cliente (descrição)'],['data','Data da encomenda'],['clicod','Cliente — código'],['clinome','Cliente — nome'],['dsol','Data solicitada (= data acordada)'],['valor','Valor'],['estab','Estab.'],['estado','Estado (Em Aberto / Fechada)']];
 function synGuess(H){
   const h=H.map(normH),f=re=>h.findIndex(x=>re.test(x)),m={};
   m.enc=f(/^(n|no|num|numero|n o)? ?encomenda$|^n encomenda|^encomenda$|^documento$|^n doc/);if(m.enc<0)m.enc=f(/encomenda/);
@@ -1509,6 +1512,7 @@ function synGuess(H){
   if(solo>=0){if(m.clinome<0)m.clinome=solo;else if(m.clicod<0)m.clicod=solo}
   m.valor=f(/valor|total|montante|liquido|importancia/);
   m.estab=f(/estab/);
+  m.estado=f(/^estado|situacao|status/);
   return m;
 }
 function synPick(){
@@ -1523,28 +1527,33 @@ function synPick(){
     }catch(e){toast(e.message==='cab'?'Não encontrei a coluna “Nº Encomenda” nesse ficheiro':'Não foi possível ler o ficheiro — use a exportação CSV ou XLSX do Synere')}};
   i.click();
 }
-function synRows(){
-  const m=SYN.map,g=(r,k)=>m[k]>=0?r[m[k]]:'';
+const SYN_FECHADA=/fechad|conclu|expedid|faturad|closed|complet|shipped|delivered|entregue/;
+function synMatch(raws){
   const byId={},byName={};DB.clientes.forEach(c=>{byId[String(c.id).toUpperCase()]=c;byName[normH(c.nome)]=c});
   const out=[];let other=0;
-  SYN.data.forEach(r=>{
-    const enc=String(g(r,'enc')??'').trim();if(!enc)return;
-    let cod=String(g(r,'clicod')??'').trim(),nome=String(g(r,'clinome')??'').trim();
+  (raws||[]).forEach(r=>{
+    const enc=String(r.enc??'').trim();if(!enc)return;
+    let cod=String(r.clicod??'').trim(),nome=String(r.clinome??'').trim();
     if(!cod&&nome){const mm=nome.match(/^([A-Z0-9]{3,10})\s+(.+)$/);if(mm&&/\d/.test(mm[1])){cod=mm[1];nome=mm[2]}}
     const c=byId[cod.toUpperCase()]||byId[nome.toUpperCase()]||byName[normH(nome)]||(cod&&byName[normH(cod)]);
     if(!c){other++;return}
-    out.push({c,enc,refcli:String(g(r,'refcli')??'').trim(),data:synDate(g(r,'data')),dsol:synDate(g(r,'dsol')),valor:m.valor>=0?synNum(g(r,'valor')):'',estab:String(g(r,'estab')??'').trim()});
+    out.push({c,enc,refcli:String(r.refcli??'').trim(),data:synDate(r.data),dsol:synDate(r.dsol),valor:r.valor===''||r.valor==null?'':synNum(r.valor),estab:String(r.estab??'').trim(),fechada:SYN_FECHADA.test(normH(r.estado))});
   });
   return{out,other};
 }
+function synRows(){
+  const m=SYN.map,g=(r,k)=>m[k]>=0?r[m[k]]:'';
+  return synMatch(SYN.data.map(r=>({enc:g(r,'enc'),refcli:g(r,'refcli'),data:g(r,'data'),clicod:g(r,'clicod'),clinome:g(r,'clinome'),dsol:g(r,'dsol'),valor:m.valor>=0?g(r,'valor'):'',estab:g(r,'estab'),estado:g(r,'estado')})));
+}
 const synRefOf=enc=>enc.replace(/[^A-Za-z0-9_.~:@+-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'');
-function synPlan(){
-  const {out,other}=synRows();const plan=[];
+function synPlan(src){
+  const {out,other}=src||synRows();const plan=[];
   out.forEach(x=>{const ref=synRefOf(x.enc);const e=DB.encomendas.find(k=>k.refSynere===x.enc||k.ref===ref);
     if(!e){plan.push({kind:'new',x,ref});return}
     const ch=[];if(x.data&&x.data!==e.dataEnc)ch.push('data');if(x.dsol&&x.dsol!==e.datas[3])ch.push('data acordada');
     if(x.valor!==''&&+x.valor!==+e.valor)ch.push('valor');if(x.refcli&&e.descricao===e.synDesc&&x.refcli!==e.descricao)ch.push('descrição');
     if(e.cliente!==x.c.nome)ch.push('cliente');
+    if(x.fechada&&e.estado!=='Expedida')ch.push('fechada');
     plan.push({kind:ch.length?'upd':'same',x,e,ch});
   });
   return{plan,other};
@@ -1563,24 +1572,67 @@ function synPreview(){
       ${Object.values(per).sort((a,b)=>b.n-a.n).map(r=>`<tr><td><span class="sdot" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:${cliColor(r.c.nome)}"></span><b>${esc(r.c.nome)}</b> <span class="muted">${esc(r.c.id)}</span></td><td class="num">${r.n}</td><td class="num"><b style="color:var(--green)">${r.nw||''}</b></td><td class="num"><b style="color:var(--amber)">${r.up||''}</b></td><td class="num muted">${r.sm||''}</td></tr>`).join('')}
       </tbody></table>`:`<div class="empty">Nenhuma encomenda dos seus clientes neste ficheiro.${SYN.map.clicod<0&&SYN.map.clinome<0?' Indique a coluna do cliente acima.':''}</div>`}
     ${other?`<div class="muted" style="margin-top:10px;font-size:12.5px">${other} linha${other>1?'s':''} de outros clientes (não registados na ferramenta) ${other>1?'são ignoradas':'é ignorada'}.</div>`:''}
-    <label class="donebox" style="margin-top:14px"><input type="checkbox" id="synUpd"${SYN.upd?' checked':''}> Atualizar encomendas que já existem (data, data acordada, valor) — o estado, o tipo e o responsável nunca são alterados</label>
+    <label class="donebox" style="margin-top:14px"><input type="checkbox" id="synUpd"${SYN.upd?' checked':''}> Atualizar encomendas que já existem (data, data acordada, valor; as “Fechadas” no Synere passam a Expedida) — o tipo e o responsável nunca são alterados</label>
   </div>
   <div class="modal-f"><button class="btn" data-act="close">Cancelar</button><button class="btn primary" data-act="synGo"${nNew+(SYN.upd?nUpd:0)?'':' disabled'}>Importar ${nNew} nova${nNew===1?'':'s'}${SYN.upd&&nUpd?` e atualizar ${nUpd}`:''}</button></div>`;
 }
-function synApply(){
-  const {plan}=synPlan();let nNew=0,nUpd=0;
+function synApplyCore(src,upd){
+  const {plan}=synPlan(src);let nNew=0,nUpd=0;
   plan.forEach(p=>{const x=p.x;
     if(p.kind==='new'){
       const de=x.data||TODAY,acord=x.dsol&&x.dsol>=de?x.dsol:addDays(de,FASE_OFFS[3]);
       const datas=[0,1,2].map(i=>minD(addDays(de,FASE_OFFS[i]),acord));datas.push(acord,addDays(acord,2));
       DB.encomendas.push({ref:p.ref,refSynere:x.enc,origem:'Synere',synDesc:x.refcli||x.enc,descricao:x.refcli||x.enc,cliente:x.c.nome,projeto:'',tipo:'',responsavel:'',
-        dataEnc:de,valor:x.valor,datas,estado:ST.enc[0],notas:x.estab?`Estab. ${x.estab}`:'',hist:[{e:ST.enc[0],d:de}]});nNew++;
-    }else if(p.kind==='upd'&&SYN.upd){const e=p.e;e.refSynere=x.enc;
+        dataEnc:de,valor:x.valor,datas,estado:x.fechada?'Expedida':ST.enc[0],notas:x.estab?`Estab. ${x.estab}`:'',hist:x.fechada?[{e:ST.enc[0],d:de},{e:'Expedida',d:TODAY}]:[{e:ST.enc[0],d:de}]});nNew++;
+    }else if(p.kind==='upd'&&upd){const e=p.e;e.refSynere=x.enc;
       if(x.data)e.dataEnc=x.data;if(x.dsol&&x.dsol!==e.datas[3]){e.datas[3]=x.dsol;if(e.datas[4]<x.dsol)e.datas[4]=addDays(x.dsol,2)}
-      if(x.valor!=='')e.valor=x.valor;if(x.refcli&&e.descricao===e.synDesc){e.descricao=x.refcli;e.synDesc=x.refcli}e.cliente=x.c.nome;nUpd++}
+      if(x.valor!=='')e.valor=x.valor;if(x.refcli&&e.descricao===e.synDesc){e.descricao=x.refcli;e.synDesc=x.refcli}e.cliente=x.c.nome;
+      if(x.fechada&&e.estado!=='Expedida'){e.estado='Expedida';(e.hist=e.hist||[]).push({e:'Expedida',d:TODAY})}nUpd++}
   });
-  CFG.synImport={data:TODAY,ficheiro:SYN.file,novas:nNew,atualizadas:nUpd};
-  save();closeModal();render();toast(`Synere: ${nNew} encomenda${nNew===1?'':'s'} nova${nNew===1?'':'s'}${nUpd?`, ${nUpd} atualizada${nUpd===1?'':'s'}`:''}`);
+  return{nNew,nUpd};
+}
+const synMsg=(r)=>`Synere: ${r.nNew} encomenda${r.nNew===1?'':'s'} nova${r.nNew===1?'':'s'}${r.nUpd?`, ${r.nUpd} atualizada${r.nUpd===1?'':'s'}`:''}`;
+function synApply(){
+  const r=synApplyCore(null,SYN.upd);
+  CFG.synImport={data:TODAY,ficheiro:SYN.file,novas:r.nNew,atualizadas:r.nUpd};
+  save();closeModal();render();toast(synMsg(r));
+}
+/* ---- Atualização automática: lê o synere-encomendas.json que o script Buscar-Encomendas.ps1 grava de hora a hora ---- */
+let SYNFH=null,SYN_PERM=null,SYN_LAST=0,SYN_ERR='';
+async function synRestore(gesture){
+  if(MODE!=='file'||!HAS_FS)return;
+  if(!SYNFH)SYNFH=await kvGet('synfh');
+  if(!SYNFH){SYN_PERM=null;return}
+  try{let p=await SYNFH.queryPermission({mode:'read'});if(p!=='granted'&&gesture)p=await SYNFH.requestPermission({mode:'read'});SYN_PERM=p==='granted'}catch(e){SYN_PERM=false}
+  if(SYN_PERM)await synAuto(false);else if(page==='encomendas')render();
+}
+async function synLink(){
+  try{const [h]=await window.showOpenFilePicker({types:FILE_TYPES,multiple:false});SYNFH=h;await kvSet('synfh',h);SYN_PERM=true;SYN_LAST=0;await synAuto(true)}
+  catch(e){if(!(e&&e.name==='AbortError'))toast('Não foi possível abrir o ficheiro')}
+}
+async function synAuto(force){
+  if(MODE!=='file'||!SYNFH||!SYN_PERM)return;
+  try{
+    const f=await SYNFH.getFile();if(!force&&f.lastModified===SYN_LAST)return;SYN_LAST=f.lastModified;
+    const j=JSON.parse((await f.text()).replace(/^﻿/,''));
+    if(!j||!Array.isArray(j.encomendas))throw new Error('formato');
+    SYN_ERR='';
+    if(!force&&CFG.synAuto&&CFG.synAuto.geradoEm===j.geradoEm){if(page==='encomendas')render();return}
+    const r=synApplyCore(synMatch(j.encomendas),true);
+    CFG.synAuto={geradoEm:j.geradoEm,lido:new Date().toISOString(),ficheiro:SYNFH.name,novas:r.nNew,atualizadas:r.nUpd,total:j.encomendas.length};
+    save();refresh();if(page==='encomendas')render();
+    if(r.nNew||r.nUpd||force)toast(synMsg(r));
+  }catch(e){SYN_ERR=e&&e.message==='formato'?'O ficheiro escolhido não é o synere-encomendas.json':'Não foi possível ler o ficheiro do Synere';if(page==='encomendas')render()}
+}
+setInterval(()=>synAuto(false),5*60*1000);
+window.addEventListener('focus',()=>synAuto(false));
+const hhmm=iso=>{const d=new Date(iso);return isNaN(d)?'':`${pad(d.getDate())}/${pad(d.getMonth()+1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
+function synBar(){
+  if(MODE!=='file')return '';
+  if(!SYNFH)return `<button class="btn" data-act="synLink" title="Escolha o ficheiro synere-encomendas.json que o script grava de hora a hora">⟳ Ligar atualização automática</button>`;
+  if(!SYN_PERM)return `<button class="btn primary" data-act="synPerm">⟳ Reativar atualização do Synere</button>`;
+  const a=CFG.synAuto;const old=a&&a.geradoEm&&(Date.now()-new Date(a.geradoEm))>3*3600e3;
+  return `<span class="${SYN_ERR||old?'late':'muted'}" style="font-size:12px" title="${a?`Último ficheiro: ${a.total} encomendas · ${a.novas} novas · ${a.atualizadas} atualizadas`:''}">${SYN_ERR?esc(SYN_ERR):a?`⟳ Synere: dados de ${hhmm(a.geradoEm)}${old?' (o script não corre há mais de 3 h)':''}`:'⟳ Synere ligado — à espera do ficheiro'}</span><button class="btn small" data-act="synNow" title="Ler já o ficheiro do Synere">Atualizar</button>`;
 }
 
 function openTeam(){
@@ -1779,6 +1831,9 @@ document.addEventListener('click',e=>{
     F[map[1]]=Object.assign(blankF(),map[2]);saveF();location.hash=map[0];return;
   }
   if(act==='synImport'){synPick();return}
+  if(act==='synLink'){synLink();return}
+  if(act==='synPerm'){synRestore(true);return}
+  if(act==='synNow'){synAuto(true);return}
   if(act==='synGo'){synApply();return}
   if(act==='valView'){VALVIEW=a.dataset.v;render();return}
   if(act==='tipoGo'){F.enc=Object.assign(blankF(),{tipo:a.dataset.tipo||'__none',de:MONTH+'-01',ate:MONTH+'-31',done:true});saveF();location.hash='encomendas';return}
